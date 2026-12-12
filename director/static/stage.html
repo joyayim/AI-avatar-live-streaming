@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>直播舞台 · Mac 本地 AI 数字人</title>
+<style>
+  :root {
+    --brand: #36a590; --brand-deep: #006659; --brand-50: #e9fffc;
+    --ink: #071e2c; --card: rgba(6, 25, 36, .72); --text: #ffffff; --muted: rgba(255,255,255,.74);
+    --warn: #b96913; --danger: #c43b4d;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Noto Sans SC", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #frame {
+    position: absolute; left: 50%; top: 50%; width: 1080px; height: 1920px;
+    transform-origin: center center; background: var(--ink); overflow: hidden; color: var(--text);
+  }
+  #placeholder {
+    position: absolute; inset: 0; background: center/cover no-repeat;
+    filter: blur(18px) brightness(.55); transform: scale(1.08);
+  }
+  #placeholderText {
+    position: absolute; left: 0; right: 0; top: 46%; text-align: center;
+    font-size: 44px; font-weight: 700; color: var(--muted); padding: 0 48px;
+  }
+  #videoBox { position: absolute; inset: 0; }
+  #videoBox video { width: 100%; height: 100%; object-fit: cover; background: transparent; display: block; }
+  audio { display: none; }
+  .badge { position: absolute; top: 56px; left: 48px; display: flex; flex-direction: column; gap: 10px; z-index: 3; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 12px; padding: 12px 22px; border-radius: 16px;
+    background: var(--card); font-size: 30px; font-weight: 700; width: fit-content;
+  }
+  .pill .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--brand); }
+  .pill.ai { background: rgba(0, 102, 89, .9); }
+  .pill.sub { font-size: 26px; font-weight: 600; color: var(--muted); }
+  #countdown {
+    position: absolute; top: 56px; right: 48px; width: 150px; height: 150px; border-radius: 50%;
+    background: var(--card); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 3;
+  }
+  #countdown b { font-size: 56px; line-height: 1; font-variant-numeric: tabular-nums; }
+  #countdown span { font-size: 22px; color: var(--muted); margin-top: 6px; }
+  #current {
+    position: absolute; left: 48px; right: 48px; top: 1060px; padding: 22px 28px; border-radius: 16px;
+    background: rgba(0, 102, 89, .88); font-size: 34px; font-weight: 700; display: none; z-index: 3;
+  }
+  #current small { display: block; font-size: 24px; font-weight: 600; color: var(--brand-50); margin-bottom: 6px; }
+  #subtitle {
+    position: absolute; left: 72px; right: 72px; bottom: 110px; top: auto; text-align: center;
+    font-size: 38px; font-weight: 600; line-height: 1.45; z-index: 3; color: #ffffff;
+    text-shadow: 0 2px 8px rgba(0,0,0,.85), 0 0 3px rgba(0,0,0,.95);
+    transition: opacity .2s ease;
+  }
+  #subtitle:empty { opacity: 0; }
+  #queueCard {
+    position: absolute; left: 48px; right: 48px; bottom: 210px; padding: 22px 28px;
+    border-radius: 16px; background: var(--card); z-index: 3;
+  }
+  #queueCard h3 { margin: 0 0 10px; font-size: 26px; font-weight: 700; color: var(--brand-50); }
+  #queueList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  #queueList li { font-size: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #queueList li .who { color: var(--brand-50); font-weight: 700; margin-right: 10px; }
+  #queueList li .gift { color: #ffd479; margin-left: 8px; font-size: 24px; }
+  #rules {
+    position: absolute; left: 48px; right: 48px; bottom: 120px;
+    font-size: 26px; color: var(--muted); text-align: center; z-index: 3;
+  }
+  #swapCard {
+    position: absolute; left: 48px; right: 48px; top: 820px; height: 250px; border-radius: 24px;
+    background: rgba(6,25,36,.88); display: none; flex-direction: column; align-items: center;
+    justify-content: center; gap: 18px; z-index: 5;
+  }
+  #swapCard b { font-size: 54px; }
+  #swapCard span { font-size: 32px; color: var(--brand-50); }
+
+  .panel {
+    position: absolute; top: 250px; width: 312px; padding: 18px 20px 14px;
+    border-radius: 16px; background: rgba(6, 25, 36, .66); z-index: 3;
+  }
+  #infoPanel { left: 48px; width: 372px; }
+  #tipsPanel { right: 48px; top: 236px; }
+  .panel .title {
+    display: block; margin: 0 0 12px; padding: 8px 14px; border-radius: 12px;
+    background: rgba(0, 102, 89, .92); font-size: 22px; font-weight: 800; line-height: 1.35;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .panel h4 { margin: 0 0 8px; font-size: 22px; font-weight: 700; color: var(--brand-50); }
+  .panel ul { list-style: none; margin: 0 0 10px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+  .panel ul.rows { grid-template-columns: 1fr; }
+  .panel li { display: flex; align-items: center; gap: 8px; font-size: 22px; line-height: 1.35; white-space: nowrap; overflow: hidden; }
+  .panel li::before {
+    content: ""; flex: none; width: 22px; height: 22px; border-radius: 50%;
+    background: var(--brand-deep) center/14px no-repeat
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M2.5 7.2l3 3 6-6.4' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  .panel li.no { color: var(--muted); }
+  .panel li.no::before {
+    background-color: rgba(255, 255, 255, .2);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3.5 3.5l7 7M10.5 3.5l-7 7' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E");
+  }
+
+  #unlock {
+    position: absolute; inset: 0; background: rgba(0,0,0,.62);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; z-index: 10;
+  }
+  #unlock button {
+    font: inherit; font-size: 42px; font-weight: 700; padding: 26px 52px; border-radius: 16px;
+    border: 0; background: var(--brand-deep); color: #fff; cursor: pointer;
+  }
+  #unlock small { font-size: 24px; color: var(--muted); }
+  #rtcError {
+    position: absolute; left: 48px; right: 48px; top: 240px; padding: 18px 24px; border-radius: 16px;
+    background: rgba(196, 59, 77, .92); font-size: 26px; display: none; z-index: 11;
+  }
+  #rtcError button {
+    font: inherit; font-size: 26px; font-weight: 700; margin-left: 8px; padding: 6px 18px;
+    border-radius: 12px; border: 0; background: #fff; color: #c43b4d; cursor: pointer;
+  }
+
+  /* Clean live mode by default: hide debug/test cards unless ?cards=1 is passed */
+  html:not([data-cards="1"]) .badge,
+  html:not([data-cards="1"]) #countdown,
+  html:not([data-cards="1"]) #current,
+  html:not([data-cards="1"]) #queueCard,
+  html:not([data-cards="1"]) #rules,
+  html:not([data-cards="1"]) .panel { display: none !important; }
+
+  /* Pure real-person webcam look: hide burned-in subtitles unless ?sub=1 or ?cards=1 */
+  html:not([data-sub="1"]) #subtitle { display: none !important; }
+
+  /* Landscape video (e.g. 16:9 / 1.2:1) sits in the upper box on vertical canvas when cards=1 */
+  html[data-cards="1"][data-orient="landscape"]:not([data-layer="avatar"]) #videoBox { top: 268px; bottom: auto; height: 900px; }
+  html[data-cards="1"][data-orient="landscape"]:not([data-layer="avatar"]) #videoBox video { object-fit: cover; }
+  html[data-cards="1"][data-orient="landscape"]:not([data-layer="avatar"]) #current { top: 1190px; }
+  html[data-cards="1"][data-orient="landscape"]:not([data-layer="avatar"]) #subtitle { top: 1330px; bottom: auto; }
+  html[data-cards="1"][data-orient="landscape"]:not([data-layer="avatar"]) #swapCard { top: 600px; }
+  html[data-cards="1"][data-orient="landscape"]:not([data-layer="avatar"]) .panel { top: 292px; }
+  html[data-cards="1"][data-orient="landscape"]:not([data-layer="avatar"]) #infoPanel { left: 24px; }
+  html[data-cards="1"][data-orient="landscape"]:not([data-layer="avatar"]) #tipsPanel { right: 24px; }
+
+  /* OBS avatar-only layer */
+  html[data-layer="avatar"] #frame { left: 0; top: 0; width: 100%; height: 100%; transform: none !important; background: #000; }
+  html[data-layer="avatar"] #videoBox video { object-fit: contain; }
+  html[data-layer="avatar"] .badge, html[data-layer="avatar"] #countdown, html[data-layer="avatar"] #current,
+  html[data-layer="avatar"] #subtitle, html[data-layer="avatar"] #queueCard, html[data-layer="avatar"] #rules,
+  html[data-layer="avatar"] #swapCard, html[data-layer="avatar"] .panel { display: none !important; }
+  html[data-layer="avatar"] #placeholderText { font-size: 4vmin; }
+  html[data-layer="avatar"] #rtcError { top: 4vmin; left: 4vmin; right: 4vmin; font-size: 2.6vmin; }
+
+  /* Douyin landscape 1296x1080 layout */
+  html[data-layout="douyin"][data-layer] #videoBox { inset: 0; top: 0; height: auto; }
+  html[data-layout="douyin"] .badge { top: 20px; left: 50%; transform: translateX(-50%); }
+  html[data-layout="douyin"] .pill.ai { font-size: 22px; padding: 8px 16px; gap: 10px; }
+  html[data-layout="douyin"] .pill.ai .dot { width: 10px; height: 10px; }
+  html[data-layout="douyin"] .pill.sub, html[data-layout="douyin"] #countdown, html[data-layout="douyin"] #queueCard,
+  html[data-layout="douyin"] #rules { display: none !important; }
+  html[data-layout="douyin"][data-layer] .panel { top: 20px; background: rgba(6, 25, 36, .58); }
+  html[data-layout="douyin"][data-layer] #infoPanel { left: 20px; width: 364px; }
+  html[data-layout="douyin"][data-layer] #tipsPanel { top: 20px; right: 20px; width: 290px; }
+  html[data-layout="douyin"][data-layer] #current {
+    top: auto; left: 300px; right: 300px; bottom: 104px; padding: 10px 18px; font-size: 24px;
+    text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  html[data-layout="douyin"] #current small { display: inline; margin: 0 10px 0 0; font-size: 20px; }
+  html[data-layout="douyin"][data-layer] #subtitle { top: auto; left: 300px; right: 300px; bottom: 30px; font-size: 30px; line-height: 1.4; }
+  html[data-layout="douyin"][data-layer] #swapCard { top: 400px; left: 360px; right: 360px; height: 200px; }
+  html[data-layout="douyin"] #swapCard b { font-size: 40px; }
+  html[data-layout="douyin"] #swapCard span { font-size: 26px; }
+  html[data-layout="douyin"][data-layer] #rtcError { top: 360px; }
+
+  /* Transparent OBS overlay */
+  html[data-layer="overlay"], html[data-layer="overlay"] body, html[data-layer="overlay"] #frame { background: transparent; }
+  html[data-layer="overlay"] #placeholder, html[data-layer="overlay"] #placeholderText, html[data-layer="overlay"] #videoBox,
+  html[data-layer="overlay"] #rtcError, html[data-layer="overlay"] #unlock { display: none !important; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  }
+</style>
+</head>
+<body>
+<div id="frame">
+  <div id="placeholder"></div>
+  <div id="placeholderText">正在连接本地数字人引擎…</div>
+  <div id="videoBox"></div>
+  <audio id="audio" autoplay playsinline></audio>
+  <div class="badge">
+    <div class="pill ai"><span class="dot" aria-hidden="true"></span>AI 实时生成画面</div>
+    <div class="pill sub" id="hostName">虚拟主播</div>
+  </div>
+  <aside id="infoPanel" class="panel" aria-label="测试说明" hidden>
+    <span class="title" id="panelTitle"></span>
+    <h4 id="canTitle"></h4><ul id="canList"></ul>
+    <h4 id="cannotTitle"></h4><ul id="cannotList"></ul>
+  </aside>
+  <aside id="tipsPanel" class="panel" aria-label="弹幕玩法" hidden>
+    <h4 id="tipsTitle"></h4><ul class="rows" id="tipsList"></ul>
+  </aside>
+  <div id="countdown" aria-live="polite"><b id="countNum">--</b><span>下一条指令</span></div>
+  <div id="rtcError" role="alert"></div>
+  <div id="current"><small>正在执行</small><span id="currentText"></span></div>
+  <div id="subtitle"></div>
+  <div id="queueCard">
+    <h3 id="queueTitle">弹幕排队中</h3>
+    <ul id="queueList"></ul>
+  </div>
+  <div id="rules"></div>
+  <div id="swapCard"><b id="swapTitle">正在换装…</b><span id="swapText"></span></div>
+  <div id="unlock">
+    <button id="unlockBtn" type="button">点击开启画面和声音</button>
+    <small>浏览器需要一次点击才能播放音频；OBS 浏览器源会自动静音解除</small>
+  </div>
+</div>
+<script>
+const params = new URLSearchParams(location.search);
+const LAYER = params.get("overlay") === "1" ? "overlay" : (["avatar", "all"].includes(params.get("layer")) ? params.get("layer") : "all");
+const ROLE = params.get("role") || (LAYER === "overlay" ? "overlay" : "preview");
+const OBS = params.get("obs") === "1" || LAYER === "overlay";
+const NO_RTC = LAYER === "overlay";
+const DOUYIN = params.get("layout") === "douyin";
+const SHOW_CARDS = params.get("cards") === "1";
+const SHOW_SUB = params.get("sub") === "1" || SHOW_CARDS;
+const [FW, FH] = DOUYIN ? [1296, 1080] : [1080, 1920];
+document.documentElement.dataset.layer = LAYER;
+if (DOUYIN) document.documentElement.dataset.layout = "douyin";
+if (SHOW_CARDS) document.documentElement.dataset.cards = "1";
+if (SHOW_SUB) document.documentElement.dataset.sub = "1";
+
+const $ = (id) => document.getElementById(id);
+const KIND = { chat: "聊天", action: "动作", garment: "换装", outfit: "换装", object: "道具", background: "换背景", reset: "复原", gift_thanks: "礼物" };
+const CLIENT_ID = (crypto.randomUUID && crypto.randomUUID()) || String(Math.random()).slice(2);
+
+let state = {};
+let stageCfg = {};
+let currentAvatar = "";
+let pc = null;
+let sessionid = "";
+let connecting = false;
+let nextAt = null;
+let retryCount = 0;
+let retryTimer = null;
+let stateTimer = null;
+let unlocked = OBS;
+
+const post = (path, body) => fetch(path, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body || {}),
+});
+
+function fit() {
+  if (LAYER === "avatar") return;
+  const s = Math.min(innerWidth / FW, innerHeight / FH);
+  $("frame").style.transform = `translate(-50%, -50%) scale(${s})`;
+}
+if (DOUYIN) { $("frame").style.width = `${FW}px`; $("frame").style.height = `${FH}px`; }
+addEventListener("resize", fit);
+fit();
+
+if (OBS) {
+  $("unlock").remove();
+} else if ($("unlockBtn")) {
+  $("unlockBtn").addEventListener("click", () => {
+    unlocked = true;
+    $("unlock").remove();
+    document.querySelectorAll("video, audio").forEach((el) => el.play().catch(() => {}));
+  });
+}
+
+addEventListener("pagehide", () => {
+  if (sessionid) {
+    navigator.sendBeacon("/api/stage/release", new Blob(
+      [JSON.stringify({ client_id: CLIENT_ID })],
+      { type: "application/json" }
+    ));
+  }
+});
+
+setInterval(() => {
+  if (sessionid) {
+    post("/api/stage/heartbeat", { client_id: CLIENT_ID })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d && d.known === false && sessionid) {
+          post("/api/stage/register", { client_id: CLIENT_ID, sessionid, role: ROLE, avatar: currentAvatar }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }
+}, 5000);
+
+function showError(msg, offerRetry = false) {
+  const el = $("rtcError");
+  el.textContent = msg;
+  el.style.display = msg ? "block" : "none";
+  if (offerRetry && msg) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = "立即重连";
+    b.onclick = () => {
+      retryCount = 0;
+      showError("");
+      connectWebRTC(currentAvatar);
+    };
+    el.append(" ", b);
+  }
+}
+
+function fillList(id, items) {
+  const ul = $(id);
+  ul.innerHTML = "";
+  items.filter(([text]) => text).forEach(([text, no]) => {
+    const li = document.createElement("li");
+    li.textContent = text;
+    if (no) li.className = "no";
+    ul.appendChild(li);
+  });
+}
+
+let panelKey = "";
+function renderPanel() {
+  const panel = stageCfg.panel;
+  if (!SHOW_CARDS || !panel) {
+    $("infoPanel").hidden = $("tipsPanel").hidden = true;
+    return;
+  }
+  const key = JSON.stringify([panel, currentAvatar, state.outfit]);
+  if (key === panelKey) return;
+  panelKey = key;
+  $("infoPanel").hidden = $("tipsPanel").hidden = false;
+  const hints = panel.outfit_hint || {};
+  const wardrobe = state.wardrobe || [];
+  const hint = hints[currentAvatar] || (wardrobe.length ? `换${wardrobe[0]}、换回来` : hints.default || "");
+  $("panelTitle").textContent = panel.title || "";
+  $("canTitle").textContent = panel.can_title || "";
+  $("cannotTitle").textContent = panel.cannot_title || "";
+  $("tipsTitle").textContent = panel.tips_title || "";
+  fillList("canList", (panel.can || []).map((t) => [t, false]));
+  fillList("cannotList", (panel.cannot || []).map((t) => [t, true]));
+  fillList("tipsList", [
+    ...(panel.good || []).map((t) => [t.replace("{outfit_hint}", hint), false]),
+    ...(panel.bad || []).map((t) => [t, true]),
+  ]);
+}
+
+async function loadStageConfig() {
+  try {
+    const r = await fetch("/api/stage/config", { cache: "no-store" });
+    if (!r.ok) return;
+    stageCfg = await r.json();
+    if (!currentAvatar) currentAvatar = stageCfg.avatar || "";
+    updateThumb(currentAvatar);
+    renderPanel();
+  } catch {}
+}
+
+function updateThumb(avatarId) {
+  const q = avatarId ? `?avatar=${encodeURIComponent(avatarId)}` : "";
+  $("placeholder").style.backgroundImage = `url("/api/avatar/thumb${q}")`;
+}
+
+function renderState(s) {
+  state = s;
+  const name = (s.settings && s.settings.name) || stageCfg.name || "小A";
+  $("hostName").textContent = `虚拟主播 ${name}`;
+
+  const hasVideo = !!$("videoBox").querySelector("video");
+  if (!hasVideo) {
+    $("placeholderText").textContent = s.lt_alive === false
+      ? "LiveTalking 未启动（请先运行 启动-数字人直播-Mac.command）"
+      : (connecting ? "正在连接本地数字人画面…" : (s.live ? "直播已开播，准备画面…" : "本地待机中 · 可随时开口测试"));
+  }
+
+  nextAt = s.next_in != null ? Date.now() + s.next_in * 1000 : null;
+  const cur = s.current && ["executing", "done"].includes(s.current.status) ? s.current : null;
+  $("current").style.display = cur ? "block" : "none";
+  if (cur) {
+    $("currentText").textContent = `@${cur.user}：${cur.text || KIND[cur.kind] || cur.kind}`;
+  }
+
+  const q = s.queue || [];
+  $("queueTitle").textContent = q.length ? `弹幕排队中 · ${q.length} 条` : "发条弹幕跟我聊聊吧";
+  $("queueList").innerHTML = "";
+  q.slice(0, 3).forEach((c) => {
+    const li = document.createElement("li");
+    const who = document.createElement("span");
+    who.className = "who";
+    who.textContent = c.user;
+    li.append(who, document.createTextNode(c.text || KIND[c.kind] || c.kind));
+    if (c.gift > 0) {
+      const g = document.createElement("span");
+      g.className = "gift";
+      g.textContent = `礼物 ×${c.gift}`;
+      li.append(g);
+    }
+    $("queueList").append(li);
+  });
+
+  const interval = (s.settings && s.settings.interval_seconds != null) ? s.settings.interval_seconds : 6;
+  $("rules").textContent = `每 ${interval} 秒回复一条弹幕｜礼物优先｜低俗与引流内容自动拦截`;
+  if (typeof s.subtitle === "string") $("subtitle").textContent = SHOW_SUB ? s.subtitle : "";
+
+  $("swapCard").style.display = s.swapping ? "flex" : "none";
+  if (s.swapping) {
+    $("swapTitle").textContent = `${name} 正在换装…`;
+    $("swapText").textContent = `换上 ${s.swapping.to}（@${s.swapping.user} 点播）`;
+  }
+  renderPanel();
+}
+
+setInterval(() => {
+  $("countNum").textContent = nextAt ? Math.max(0, Math.round((nextAt - Date.now()) / 1000)) : "--";
+}, 250);
+
+async function fetchState() {
+  try {
+    const r = await fetch("/api/state", { cache: "no-store" });
+    if (r.ok) renderState(await r.json());
+  } catch {}
+}
+
+function scheduleFetchState() {
+  if (stateTimer) return;
+  stateTimer = setTimeout(() => {
+    stateTimer = null;
+    fetchState();
+  }, 80);
+}
+
+function attachTrack(evt) {
+  const stream = evt.streams && evt.streams[0] ? evt.streams[0] : new MediaStream([evt.track]);
+  if (evt.track.kind === "video") {
+    const box = $("videoBox");
+    let v = box.querySelector("video");
+    if (!v) {
+      v = document.createElement("video");
+      v.autoplay = true;
+      v.playsInline = true;
+      v.muted = true;
+      const orient = () => {
+        if (v.videoWidth) {
+          document.documentElement.dataset.orient = v.videoWidth > v.videoHeight ? "landscape" : "portrait";
+        }
+      };
+      v.addEventListener("loadedmetadata", orient);
+      v.addEventListener("resize", orient);
+      box.innerHTML = "";
+      box.append(v);
+    }
+    v.srcObject = stream;
+    v.play().catch(() => {});
+    $("placeholder").style.display = "none";
+    $("placeholderText").style.display = "none";
+  } else if (evt.track.kind === "audio") {
+    const a = $("audio");
+    a.srcObject = stream;
+    if (unlocked) a.play().catch(() => {});
+  }
+}
+
+async function closeWebRTC(notifyRelease = true) {
+  const oldSid = sessionid;
+  sessionid = "";
+  if (pc) {
+    try { pc.close(); } catch {}
+    pc = null;
+  }
+  $("videoBox").innerHTML = "";
+  $("audio").srcObject = null;
+  $("placeholder").style.display = "";
+  $("placeholderText").style.display = "";
+  if (notifyRelease && oldSid) {
+    await post("/api/stage/release", { client_id: CLIENT_ID }).catch(() => {});
+  }
+}
+
+function waitIceComplete(peer, timeoutMs = 1500) {
+  if (peer.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      peer.removeEventListener("icegatheringstatechange", check);
+      clearTimeout(t);
+      resolve();
+    };
+    const check = () => { if (peer.iceGatheringState === "complete") done(); };
+    const t = setTimeout(done, timeoutMs);
+    peer.addEventListener("icegatheringstatechange", check);
+  });
+}
+
+async function connectWebRTC(avatarId) {
+  if (NO_RTC || connecting) return;
+  connecting = true;
+  clearTimeout(retryTimer);
+  showError("");
+  currentAvatar = avatarId || currentAvatar || stageCfg.avatar || "";
+  updateThumb(currentAvatar);
+
+  await closeWebRTC(false);
+
+  try {
+    const peer = new RTCPeerConnection({ sdpSemantics: "unified-plan" });
+    pc = peer;
+    peer.addTransceiver("video", { direction: "recvonly" });
+    peer.addTransceiver("audio", { direction: "recvonly" });
+    peer.addEventListener("track", attachTrack);
+    peer.addEventListener("connectionstatechange", () => {
+      if (peer !== pc) return;
+      if (peer.connectionState === "connected") {
+        retryCount = 0;
+        showError("");
+      } else if (peer.connectionState === "failed" || peer.connectionState === "disconnected") {
+        scheduleReconnect("WebRTC 连接断开，正在重连…");
+      }
+    });
+
+    const offer = await peer.createOffer();
+    await peer.setLocalDescription(offer);
+    await waitIceComplete(peer, 1500);
+
+    const resp = await post("/api/lt/offer", {
+      sdp: peer.localDescription.sdp,
+      type: peer.localDescription.type,
+      avatar: currentAvatar || undefined,
+    });
+    const answer = await resp.json();
+    if (!resp.ok || answer.code === -1 || !answer.sdp) {
+      throw new Error(answer.msg || `HTTP ${resp.status}`);
+    }
+    if (peer !== pc) return;
+    await peer.setRemoteDescription({ sdp: answer.sdp, type: answer.type || "answer" });
+    sessionid = String(answer.sessionid || "");
+    await post("/api/stage/register", {
+      client_id: CLIENT_ID,
+      sessionid,
+      role: ROLE,
+      avatar: currentAvatar,
+    });
+    retryCount = 0;
+    showError("");
+    scheduleFetchState();
+  } catch (err) {
+    await closeWebRTC(false);
+    scheduleReconnect(`数字人画面连接失败：${err.message || err}`);
+  } finally {
+    connecting = false;
+  }
+}
+
+function scheduleReconnect(msg) {
+  if (NO_RTC) return;
+  retryCount += 1;
+  const delay = Math.min(15000, 2000 * retryCount);
+  showError(`${msg}（${Math.round(delay / 1000)} 秒后重试）`, true);
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => connectWebRTC(currentAvatar), delay);
+}
+
+function connectSSE() {
+  const es = new EventSource("/api/events");
+  es.onmessage = (e) => {
+    try {
+      const msg = JSON.parse(e.data);
+      if (msg.event === "hello" || msg.event === "state" || msg.event === "command" || msg.event === "danmaku") {
+        scheduleFetchState();
+      } else if (msg.event === "subtitle") {
+        $("subtitle").textContent = SHOW_SUB ? ((msg.data && msg.data.text) || "") : "";
+      } else if (msg.event === "switch_avatar" && !NO_RTC) {
+        const nextAvatar = (msg.data && msg.data.avatar) || stageCfg.avatar || "";
+        connectWebRTC(nextAvatar);
+      }
+    } catch {}
+  };
+  es.onerror = () => {
+    es.close();
+    setTimeout(connectSSE, 2000);
+  };
+}
+
+(async function boot() {
+  await loadStageConfig();
+  setInterval(loadStageConfig, 60000);
+  await fetchState();
+  connectSSE();
+  if (!NO_RTC) {
+    connectWebRTC(stageCfg.avatar || "");
+  }
+})();
+</script>
+</body>
+</html>

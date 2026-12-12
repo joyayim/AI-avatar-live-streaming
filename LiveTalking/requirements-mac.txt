@@ -1,0 +1,25 @@
+# Apple Silicon / Python 3.12 / Wav2Lip + WebRTC path.
+# These are the versions used by the local project. No CUDA wheel index is needed.
+# Other avatar engines and external TTS/ASR providers need their own dependencies.
+torch==2.15.0
+torchvision==0.29.2
+numpy==2.5.5
+scipy==1.18.1
+resampy==0.4.3
+soundfile==0.12.1
+opencv-python-headless==5.1.0.95
+librosa==1.0.1
+aiortc==1.17.2
+av==19.0.2
+aiohttp==3.14.5
+aiohttp-cors==0.8.1
+requests==2.34.2
+tqdm==4.70.1
+python-dotenv==1.2.4
+Flask==3.1.3
+PyYAML==6.0.4
+edge-tts==7.4.2
+openai==3.66.0
+websockets==12.0
+dashscope==2.1.5
+einops==0.8.2

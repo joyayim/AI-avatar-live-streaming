@@ -1,0 +1,61 @@
+# macOS and editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Environments, generated Python files and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.cache/
+.pytest_cache/
+build/
+dist/
+
+# Local secrets and runtime configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+/director/config.json
+/director/stage_panel.json
+/director/logs/
+*.log
+*.sqlite*
+*.db
+
+# Voice references, models, recordings and generated avatars stay local
+/director/voices/*
+!/director/voices/README.md
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+*.onnx
+*.pkl
+*.wav
+*.mp3
+*.m4a
+*.aiff
+*.mp4
+*.mov
+*.tar.gz
+*.zip
+/LiveTalking/models/
+/LiveTalking/data/
+/LiveTalking/pretrained/
+/LiveTalking/tmp*/
+/LiveTalking/trial*/
+/LiveTalking/workspace/
+
+# Reference checkouts and private experiments are not part of this project
+/refs/
+/scratch/
+/Open-LLM-VTuber/
+
+# Keep the vendored LiveTalking source, never its original repository metadata
+**/.git/

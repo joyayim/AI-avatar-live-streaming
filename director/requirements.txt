@@ -1,0 +1,8 @@
+# Base director / danmaku / OBS tools, validated with Python 3.12.
+# For local MLX speech and language models, install requirements-mlx.txt instead.
+aiohttp==3.14.5
+brotli==1.2.1
+httpx==0.29.0
+numpy==2.5.5
+soundfile==0.14.0
+edge-tts==7.4.2

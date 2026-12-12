@@ -1,0 +1,127 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8795
+  },
+  "livetalking": {
+    "url": "http://127.0.0.1:8010",
+    "avatar_id": "wav2lip256_avatar1"
+  },
+  "llm": {
+    "base_url": "http://127.0.0.1:11435/v1",
+    "model": "mlx-community/Qwen2.5-3B-Instruct-4bit",
+    "api_key": "local-mlx",
+    "key_file": "",
+    "temperature": 0.75,
+    "max_tokens": 100,
+    "history_turns": 10,
+    "stream_usage": false,
+    "fallback_models": []
+  },
+  "tts": {
+    "provider": "mlx",
+    "voice": "",
+    "voices_dir": "voices",
+    "mlx_model": "mlx-community/OmniVoice-bfloat16",
+    "mlx_lang": "zh",
+    "mlx_num_steps": 32,
+    "edge_voice": "zh-CN-XiaoxiaoNeural",
+    "say_voice": "Tingting"
+  },
+  "avatar": {
+    "name": "小A",
+    "persona_file": "persona.md",
+    "greeting_instruction": "用一两句自然的话向观众打招呼，说明你是数字人主播，邀请大家发弹幕聊天",
+    "idle_topics": []
+  },
+  "schedule": {
+    "interval_seconds": 3,
+    "policy": "gift_first_fifo",
+    "max_age_seconds": 180,
+    "max_queue": 200,
+    "idle_prompt_after_seconds": 45,
+    "speech_gap_seconds": 0.6,
+    "auto_start": false
+  },
+  "bilibili": {
+    "room_id": 0,
+    "auto_connect": false
+  },
+  "wardrobe": {},
+  "actions": [
+    {
+      "label": "自然待机",
+      "expression": "neutral",
+      "duration": 0,
+      "keywords": [
+        "自然",
+        "放松"
+      ]
+    },
+    {
+      "label": "开心笑",
+      "expression": "happy",
+      "duration": 4.8,
+      "keywords": [
+        "笑一个",
+        "笑一下",
+        "微笑",
+        "开心"
+      ]
+    },
+    {
+      "label": "害羞浅笑",
+      "expression": "shy",
+      "duration": 5.0,
+      "keywords": [
+        "害羞",
+        "脸红"
+      ]
+    },
+    {
+      "label": "歪头好奇",
+      "expression": "curious",
+      "duration": 4.8,
+      "keywords": [
+        "思考",
+        "想一想",
+        "托腮",
+        "歪头"
+      ]
+    },
+    {
+      "label": "挥手招呼",
+      "expression": "wave",
+      "duration": 4.5,
+      "keywords": [
+        "挥手",
+        "打招呼",
+        "招手"
+      ]
+    },
+    {
+      "label": "比个心",
+      "expression": "heart",
+      "duration": 4.8,
+      "keywords": [
+        "比心",
+        "比个心",
+        "爱心"
+      ]
+    },
+    {
+      "label": "俏皮眨眼",
+      "expression": "wink",
+      "duration": 4.3,
+      "keywords": [
+        "眨眼",
+        "眨个眼",
+        "wink",
+        "比耶",
+        "剪刀手"
+      ]
+    }
+  ],
+  "moderation_file": "moderation.json",
+  "stage_panel_file": "stage_panel.json"
+}
