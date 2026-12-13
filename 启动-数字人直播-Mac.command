@@ -10,13 +10,11 @@ DIR_PY="$ROOT/director/.venv/bin/python"
 LT_LOG="$ROOT/director/logs/livetalking.log"
 LLM_LOG="$ROOT/director/logs/mlx_llm.log"
 DIR_LOG="$ROOT/director/logs/director.log"
-for py in "$LT_PY" "$DIR_PY"; do
-  if [ ! -x "$py" ]; then
-    echo "缺少虚拟环境：$py"
-    echo "请先按照 README 运行：bash scripts/setup-mac.sh"
-    exit 1
-  fi
-done
+if [ ! -x "$DIR_PY" ]; then
+  echo "缺少虚拟环境：$DIR_PY"
+  echo "请先按照 README 运行：bash scripts/setup-mac.sh"
+  exit 1
+fi
 mkdir -p "$ROOT/director/logs"
 
 # Read JSON without eval or emitting API keys. Existing config is never overwritten.
@@ -51,6 +49,10 @@ try:
                  llm_parsed.port == 11435)
     llm_model = str(llm.get('model') or 'mlx-community/Qwen2.5-3B-Instruct-4bit')
     server = cfg.get('server') or {}
+    renderer = cfg.get('renderer') or {}
+    renderer_provider = str(renderer.get('provider') or 'livetalking').lower()
+    if renderer_provider not in ('livetalking', 'vidu'):
+        raise ValueError('renderer.provider 只支持 livetalking 或 vidu')
     server_port = int(server.get('port') or 8795)
     host = str(server.get('host') or '127.0.0.1')
     ui_host = '127.0.0.1' if host in ('0.0.0.0', '::') else host
@@ -58,7 +60,7 @@ try:
         ui_host = f'[{ui_host}]'
     values = [avatar, lt_url, str(lt_port), str(int(lt_local)),
               llm_base or '-', llm_model, str(int(local_mlx)),
-              f'http://{ui_host}:{server_port}']
+              f'http://{ui_host}:{server_port}', renderer_provider]
     if any('\n' in value or '\r' in value for value in values):
         raise ValueError('配置字段不能含换行')
     print('\n'.join(values))
@@ -77,6 +79,13 @@ LLM_BASE="${CFG[4]}"
 LLM_MODEL="${CFG[5]}"
 LOCAL_MLX="${CFG[6]}"
 DIR_URL="${CFG[7]}"
+RENDERER="${CFG[8]}"
+
+if [ "$RENDERER" = "livetalking" ] && [ ! -x "$LT_PY" ]; then
+  echo "缺少 LiveTalking 虚拟环境：$LT_PY"
+  echo "请先按照 README 运行：bash scripts/setup-mac.sh"
+  exit 1
+fi
 
 LT_PID=""
 LLM_PID=""
@@ -125,7 +134,9 @@ wait_ready() {
   return 1
 }
 
-if check_port "$LT_URL/api/admin/sessions"; then
+if [ "$RENDERER" = "vidu" ]; then
+  echo "[1/3] 使用 Vidu S3 组件；启动计费会话需要在控制台手动开播并确认费用。"
+elif check_port "$LT_URL/api/admin/sessions"; then
   echo "[1/3] 复用已运行的 LiveTalking。修改形象后需重启原 LiveTalking 进程。"
 else
   if [ "$LT_LOCAL" != 1 ]; then
@@ -173,6 +184,30 @@ else
 fi
 
 if check_port "$DIR_URL/api/state"; then
+  if ! RUNNING_RENDERER="$("$DIR_PY" - "$DIR_URL/api/state" <<'PY'
+import json
+import sys
+import urllib.request
+
+try:
+    with urllib.request.urlopen(sys.argv[1], timeout=3) as response:
+        payload = json.load(response)
+    provider = str(payload.get('renderer_provider') or '')
+    if provider not in ('livetalking', 'vidu'):
+        raise ValueError('renderer_provider missing')
+    print(provider)
+except Exception as exc:
+    print(f'无法读取现有导播服务配置：{exc}', file=sys.stderr)
+    sys.exit(1)
+PY
+  )"; then
+    exit 1
+  fi
+  if [ "$RUNNING_RENDERER" != "$RENDERER" ]; then
+    echo "现有导播服务使用 $RUNNING_RENDERER，当前配置选择 $RENDERER。"
+    echo "请先关闭旧的导播服务，再重新运行本启动脚本，避免继续使用旧渲染器。"
+    exit 1
+  fi
   echo "[3/3] 复用已运行的导播服务。"
 else
   echo "[3/3] 启动导播服务…"
@@ -188,7 +223,7 @@ echo "  竖屏舞台页 : $DIR_URL/stage"
 echo "  抖音横屏舞台: $DIR_URL/stage?layout=douyin"
 echo "  OBS 透明叠层: $DIR_URL/stage?overlay=1"
 echo "  形象管理台 : $LT_URL/avatars.html"
-echo "  按 Ctrl+C 或关闭终端窗口，停止本次启动的服务。"
+  echo "  按 Ctrl+C 或关闭终端窗口，停止本次启动的服务。"
 open "$DIR_URL/console" 2>/dev/null || true
 
 if [ -z "$LT_PID$LLM_PID$DIR_PID" ]; then

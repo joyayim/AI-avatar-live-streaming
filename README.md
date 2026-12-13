@@ -1,8 +1,8 @@
 # AI Avatar Live Streaming
 
-面向 **Apple Silicon Mac** 的本地 AI 数字人直播工作台：文字或直播弹幕 → 大模型回复 → 语音合成 → 实时口型 → 浏览器舞台 → OBS。
+面向 **Apple Silicon Mac** 的 AI 数字人直播工作台：文字或直播弹幕 → 大模型回复 → 语音合成 → 数字人渲染 → 浏览器舞台 → OBS。支持本地 LiveTalking/Wav2Lip，也支持 Vidu S3 云端实时渲染。
 
-本仓库整合了经过 Mac 适配的 LiveTalking 与导播服务，提供主播控制台、模拟弹幕、B 站弹幕连接、礼物优先队列、声音克隆和 OBS 分层舞台。默认使用 **PyTorch MPS + Wav2Lip 256 + MLX 本地大模型 + OmniVoice**，也可以切换云端大模型、Ollama、Edge TTS 或 macOS 系统语音。
+本仓库整合了经过 Mac 适配的 LiveTalking 与导播服务，提供主播控制台、模拟弹幕、B 站弹幕连接、礼物优先队列、声音克隆和 OBS 分层舞台。示例配置默认使用 **PyTorch MPS + Wav2Lip 256 + MLX 本地大模型 + OmniVoice**；Vidu 用户可切换渲染器，保留 Mac 上的聊天模型和语音合成。也可让 Parallels Windows 虚拟机中的 OBS 将画面与音频接入哔哩哔哩直播姬。
 
 **先完成第 1～6 步，即可让数字人说出第一句话。** 仓库只提供代码与示例配置；模型权重、真人视频、生成的形象、克隆录音、虚拟环境和个人密钥需要在本机准备，不会随 GitHub 仓库下载。
 
@@ -35,7 +35,7 @@
 | 系统 | 可运行当前 MLX、PyTorch MPS 的 macOS；建议先更新系统 |
 | Python | 安装脚本通过 uv 管理 Python 3.12 |
 | 浏览器 | 建议先用 Chrome 验证 WebRTC 与声音播放 |
-| OBS | 需要对外推流时再安装；本地预览与测试不需要 OBS |
+| OBS | 可在 Mac 安装；使用 Parallels 直播姬时，OBS 安装在 Windows 虚拟机 |
 | 网络 | 安装依赖、首次下载模型、云端 LLM、Edge TTS 和真实平台弹幕需要联网 |
 
 默认流程针对 Apple Silicon，**不需要 NVIDIA 显卡、CUDA 或 Docker**。Intel Mac、Windows 和 Linux 不在本教程的安装验证范围内。
@@ -99,7 +99,7 @@ bash scripts/setup-mac.sh
 - `LiveTalking/.venv`：PyTorch、Wav2Lip、WebRTC 等口型与视频依赖。
 - `director/.venv`：导播、弹幕、TTS、MLX LLM 等依赖。
 
-它还会准备本地配置；已有的 `director/config.json` 不会被覆盖。**安装依赖不会自动准备 Wav2Lip 权重与人物形象，仍需完成第 4 步。**
+它还会准备本地配置；已有的 `director/config.json` 不会被覆盖。安装脚本会创建 LiveTalking 和导播两套环境。使用本地渲染器需要完成第 4 步的权重与形象准备；使用 Vidu 时不需要下载本地 Wav2Lip 权重或 LiveTalking 形象。
 
 ### 3.2 可选：先用系统语音做轻量测试
 
@@ -153,6 +153,8 @@ LiveTalking/.venv/bin/python -c "import torch; print('torch:', torch.__version__
 正常的 Apple Silicon 环境应显示 `MPS available: True`。不要照搬上游 Linux README 的 CUDA 安装命令；本项目的 Mac 依赖入口为 `LiveTalking/requirements-mac.txt`。
 
 ## 4. 准备口型模型与示例形象
+
+本节只适用于 `renderer.provider` 为 `livetalking` 的本地渲染器。使用 Vidu 时可跳过本节，按第 5.1 节配置 Vidu。
 
 ### 4.1 下载上游资源
 
@@ -212,7 +214,7 @@ ls LiveTalking/data/avatars/wav2lip256_avatar1
 
 ### 5.1 检查默认配置
 
-打开 `director/config.json`，确认 `livetalking.avatar_id` 与本机文件夹名一致。使用示例形象时：
+首次安装时，`director/config.json` 从示例配置创建，默认使用本地 LiveTalking。确认 `livetalking.avatar_id` 与本机文件夹名一致。使用示例形象时：
 
 ```json
 "livetalking": {
@@ -223,13 +225,15 @@ ls LiveTalking/data/avatars/wav2lip256_avatar1
 
 上面是配置中的一个字段示例，不是完整配置文件，请只替换对应部分，并保留合法的 JSON 逗号与双引号。
 
+`director/config.example.json` 默认选本地 `renderer.provider: "livetalking"`。切换到 Vidu 时，将该值改为 `"vidu"`，然后在 `vidu` 配置中填写 Vidu 提供的 `avatar_id`。API Key 放在本机 `~/.config/vidu/api_key`，或通过 `VIDU_API_KEY` 环境变量提供；不要把密钥写进配置文件或提交到 Git。Vidu 模式不需要本地 Wav2Lip 权重或本地人物素材，但仍使用 Mac 上的 LLM 和 TTS。详细接线见 [Vidu 与 Parallels OBS/直播姬](#114-vidu-与-parallels-obs直播姬)。
+
 默认使用的本地模型为：
 
 | 功能 | 默认模型 | 加载方式 |
 | --- | --- | --- |
 | 自动回复 | `mlx-community/Qwen2.5-3B-Instruct-4bit` | 本地 MLX 服务；启动时按需下载 |
 | 本地语音 | `mlx-community/OmniVoice-bfloat16` | 导播进程加载；首次按需下载 |
-| 实时口型 | `LiveTalking/models/wav2lip.pth` | 第 4 步手动放置 |
+| 实时口型/数字人画面 | 本地模式：`LiveTalking/models/wav2lip.pth`；Vidu 模式：Vidu `avatar_id` | 按所选渲染器配置 |
 
 MLX 模型通常缓存到 `~/.cache/huggingface/hub`；如果设置了 Hugging Face 缓存相关环境变量，实际位置会随之变化。首次下载可能明显慢于服务启动，可先手动下载两个模型：
 
@@ -260,7 +264,7 @@ chmod +x 启动-数字人直播-Mac.command
 
 启动流程：
 
-1. 读取本地配置，加载指定形象，启动 LiveTalking。
+1. 读取本地配置；本地渲染器会加载指定形象并启动 LiveTalking，Vidu 模式会跳过本地口型服务。
 2. 配置指向本机 `11435` 的 MLX LLM 时，启动相应大模型服务；云端和 Ollama 地址由你自行提供。
 3. 启动导播服务，加载语音引擎，自动打开主播控制台。
 
@@ -272,7 +276,7 @@ chmod +x 启动-数字人直播-Mac.command
 | 竖屏舞台 | <http://127.0.0.1:8795/stage> | 预览数字人画面和声音 |
 | 抖音横屏舞台 | <http://127.0.0.1:8795/stage?layout=douyin> | 横屏布局预览 |
 | 形象管理 | <http://127.0.0.1:8010/avatars.html> | 创建和管理形象 |
-| 导播健康检查 | <http://127.0.0.1:8795/api/health> | LiveTalking、TTS 与 B 站状态 |
+| 导播健康检查 | <http://127.0.0.1:8795/api/health> | 渲染器、TTS 与 B 站状态 |
 | 本地 MLX LLM | <http://127.0.0.1:11435/v1/models> | 仅使用默认本地 LLM 时存在 |
 
 先保持默认本机使用方式。控制接口没有账号登录流程，不要直接把它们映射到公网。
@@ -281,12 +285,9 @@ chmod +x 启动-数字人直播-Mac.command
 
 ### 6.1 让数字人说出第一句话
 
-1. 打开主播控制台，等待 LiveTalking 和 TTS 状态更新。
-2. 点击右上角 **「竖屏舞台 /stage」**。
-3. 在舞台页面点击 **「点击开启画面和声音」**，完成浏览器的声音播放授权。
-4. 返回控制台，在 **「即时口播 & 语音热机」** 输入：`大家好，这是我的本地数字人直播间。`
-5. 点击 **「直接播报（TTS + 嘴型）」**。
-6. 切回舞台，确认人物画面、声音与口型一起播放。
+本地 LiveTalking 模式：打开控制台和舞台页，在浏览器中授权播放声音，然后用「即时口播」测试画面、语音和口型。
+
+Vidu 模式：先完成第 5.1 节的 API Key 和 `avatar_id` 配置。OBS 的 Vidu 舞台源应先在运行中，再从 Mac 本机控制台点击「开播」并确认费用；导播会创建计费会话，OBS 舞台随后自动接入 RTC。收到数字人画面并确认音画正常后，再使用即时口播或自动回复。点击「下播」结束 Vidu 会话。每次会话按服务当前计价规则收费，开始前以 Vidu 控制台显示的价格和条款为准。
 
 直接播报只经过 TTS 和口型渲染，**无需 LLM API Key**。如果 MLX 语音还未下载完成，可以先在「语音引擎」切换 `say`，验证整条音视频链路。
 
@@ -300,7 +301,7 @@ chmod +x 启动-数字人直播-Mac.command
 4. 点击 **「发送弹幕」**，观察队列、LLM 回复和舞台字幕。
 5. 把礼物值设为大于 `0` 再测试一次，观察礼物优先调度。
 
-这里的 **「开播」是启动本地自动回复和队列**；它不会自动替你在 B 站、抖音或 OBS 发起公网直播。
+这里的 **「开播」会启动导播自动回复和队列**。Vidu 模式还会创建按时长计费的渲染会话，并等待舞台接入；本项目不会替你在 B 站或抖音发起公网推流。向直播平台推流需另行在 OBS 或直播伴侣中操作。
 
 控制按钮：
 
@@ -472,7 +473,7 @@ LiveTalking/avatars/wav2lip/face_detection/detection/sfd/s3fd.pth
 
 不要在只有源视频、尚未生成数据时把它设为默认形象，否则 LiveTalking 会因为找不到形象数据而启动失败。
 
-### 9.3 衣柜与表情
+### 9.3 衣柜与动作表情
 
 衣柜会切换**提前生成的不同形象**。例如先生成 `my_hoodie` 与 `my_suit` 两个 ID，再在配置中填写：
 
@@ -485,7 +486,9 @@ LiveTalking/avatars/wav2lip/face_detection/detection/sfd/s3fd.pth
 
 重启后，控制台会显示衣柜入口，规则也可识别相应的换装弹幕。每个 ID 都必须有完整的帧与坐标数据；这里不包含任意文本即时生成服装的模型。
 
-表情按钮同样依赖形象中的表情帧库。可选目录结构为：
+表情和上半身动作依赖形象帧库：Wav2Lip 只重绘嘴部，其余画面取自输入视频的连续帧。因此，静态照片或几乎不动的素材只能得到口型变化；“挥手”“比心”等文字标签本身不会生成手臂动作。
+
+静态表情库可使用以下目录结构：
 
 ```text
 data/avatars/my_avatar/expressions/happy/
@@ -494,7 +497,27 @@ data/avatars/my_avatar/expressions/happy/
 └── coords.pkl
 ```
 
-其他表情名称与 `director/config.json` 的 `actions[].expression` 对应。只具备普通待机帧的形象不会凭空产生挥手、比心或跳舞动作；需要事先准备相应素材。
+其他动作名称与 `director/config.json` 的 `actions[].expression` 对应。要让手臂、肩膀和头部在说话时自然活动，请给**同一个形象**准备短的连续动作视频，保持机位、构图、衣服、光线一致，让手和肩膀留在画面内，并避免手挡住脸。使用有授权的本人或角色视频；参考照片只能用于构图和气质，不能提供动作帧。
+
+先将原视频整理为 25 FPS、约 4～8 秒的片段：
+
+```bash
+mkdir -p LiveTalking/data/input
+ffmpeg -i "$HOME/Movies/my-avatar-wave.mp4" -t 8 -an \
+  -vf "fps=25,scale=720:-2" LiveTalking/data/input/my-avatar-wave.mp4
+```
+
+然后把它导入对应动作库。以挥手为例：
+
+```bash
+LiveTalking/.venv/bin/python LiveTalking/avatars/wav2lip/genmotion.py \
+  --video LiveTalking/data/input/my-avatar-wave.mp4 \
+  --avatar-id my_avatar --action wave --img-size 256 --face-det-batch-size 4
+```
+
+可为 `happy`、`shy`、`curious`、`heart`、`wink` 等已配置的动作分别导入视频；需要更自然的常态说话/待机时，也可导入轻微呼吸、点头的 `neutral` 片段。生成结果写入 `LiveTalking/data/avatars/my_avatar/expressions/<动作名>/`，默认不覆盖已有动作库。若要把原有静态帧库换成真实动作视频，在命令末尾添加 `--replace`；工具会先生成并校验新帧，再切换，失败时保留旧库。完成后重启 LiveTalking，让它重新载入帧库，再通过控制台或弹幕测试。没有相应动作库时，导播日志会提示回退状态与当前可用库。
+
+动作素材应尽量是自然连续片段，而不是单张摆拍照；说话段落会按帧循环并由 Wav2Lip 同步嘴型。镜头和人脸位置差异过大、手遮挡嘴部或背景变化明显，都会造成融合跳动，需重新选取更匹配的片段。
 
 ## 10. 接入真实直播间弹幕
 
@@ -607,6 +630,20 @@ director/.venv/bin/python director/tools/obs_control.py status
 
 本项目不会替你申请直播权限、配置平台账号或自动提交推流密钥。首次正式使用前，确认平台对 AI 数字人、合成声音和直播标识的要求。
 
+### 11.4 Vidu 与 Parallels OBS/直播姬
+
+此路径适用于 Mac 运行导播、LLM 与 TTS，Windows 虚拟机运行 OBS 和哔哩哔哩直播姬。Vidu 在云端生成数字人，OBS 浏览器源接收 Mac 的舞台页。
+
+1. 在 `director/config.json` 将 `server.host` 改为 `"0.0.0.0"`，保留 `server.port` 为 `8795`，并按第 5.1 节配置 `renderer.provider: "vidu"`、`vidu.avatar_id` 和 API Key。重启 Mac 导播服务。
+2. 确认 Windows 虚拟机可以访问 Mac 的 `http://<Mac可达地址>:8795/console`。如果打不开，检查 Parallels 网络模式、Mac 防火墙和监听地址；不要把这个无登录保护的控制台端口映射到公网。
+3. 在 Windows OBS 添加浏览器源：`http://<Mac可达地址>:8795/stage?obs=1&role=obs&layer=avatar`，宽高设为 `1080 × 1920`。勾选「通过 OBS 控制音频」，关闭「不可见时关闭源」。先打开 OBS 场景并保持源可见。
+4. 回到 Mac 本机控制台，点击「开播」并确认 Vidu 计费。舞台页会自动加入 RTC；只有收到数字人视频后导播才会继续启动回复调度。如果 25 秒内未接入，应用会尝试关闭该会话。
+5. OBS 确认画面和音频后，启动 OBS 虚拟摄像机。在直播姬中选择 `OBS Virtual Camera` 作为摄像头。
+6. 如直播姬没有 OBS 音频可选，可在 Windows 虚拟机安装 VB-CABLE 并重启。OBS「设置 → 音频 → 高级」中把监听设备选为 `CABLE Input`；在「高级音频属性」中把舞台浏览器源设为「监听并输出」。直播姬音频输入选择 `CABLE Output`，并检查 OBS 混音器和直播姬音量表。具体设备名称以 [VB-Audio 官方说明](https://vb-audio.com/Cable/) 为准。
+7. 先在直播姬预览或短录制中确认画面、声音与口型同步，再手动开始平台直播。结束时先停止平台直播，再从 Mac 控制台点「下播」结束 Vidu 会话，最后关闭 OBS 虚拟摄像机或 OBS。
+
+Parallels 虚拟机的 Mac 可达地址取决于网络模式；在 Windows 中用浏览器打开 Mac 的控制台地址，以实测可访问的地址填入 OBS。整条虚拟摄像机和音频路由要在本机实测，软件更新或虚拟机设置变化后也应复查。
+
 ## 12. 日常启动、停止与更新
 
 ### 日常启动
@@ -622,7 +659,7 @@ director/.venv/bin/python director/tools/obs_control.py status
 ### 正常停止
 
 1. 在 OBS 或直播伴侣停止对外推流。
-2. 点击控制台「下播」，结束本地自动调度。
+2. 点击控制台「下播」，停止自动调度并结束 Vidu 计费会话。
 3. 在运行启动脚本的终端按 `Ctrl+C`，停止本次脚本启动的服务。
 4. 单独启动的 Ollama、弹幕 relay 或其他外部采集器在各自终端停止。
 
@@ -662,7 +699,11 @@ bash scripts/setup-mac.sh
 | 权重尺寸或模型张量不匹配 | 使用 256 版本权重；自己的形象显式带 `--img_size 256` 重新生成 |
 | 第一次启动时间很长 | 看日志是否仍在下载模型；可以先用第 5.1 节的命令把模型下载完整，或切换 `say` 与云 LLM |
 | 启动端口被占用 | 用 `lsof -nP -iTCP:8795 -sTCP:LISTEN` 检查具体进程；8010、11435 同理，回到对应终端正常停止 |
-| 控制台正常但舞台没有画面 | 检查 LiveTalking 日志和健康接口，刷新舞台重新连接；首先在同一台 Mac 上测试 |
+| 控制台正常但舞台没有画面 | 检查健康接口中的 `renderer_provider`、`renderer_ready` 和对应渲染器状态；刷新舞台重新连接 |
+| Vidu 开播提示缺少配置 | 检查 `vidu.avatar_id` 和本机 `~/.config/vidu/api_key`；API Key 不要写入仓库配置 |
+| Vidu 已创建但舞台超时 | 确认 Windows OBS 浏览器源已打开且可见、Windows 能访问 Mac `8795`、RTC/CDN 网络未被拦截 |
+| Windows OBS 无法打开 Mac 舞台 | 检查 `server.host` 是否为 `0.0.0.0`、Mac 防火墙与 Parallels 网络；不要将无认证的控制台暴露到公网 |
+| 直播姬有画面无声音 | 确认浏览器源启用 OBS 音频控制；按 11.4 检查 OBS 监听设备、VB-CABLE 和直播姬音频输入 |
 | 日志只显示「空跑」 | 打开舞台并点击开启画面和声音，让它建立 WebRTC 会话 |
 | 有画面但听不到声音 | 点击舞台的声音授权按钮，检查标签页静音、系统输出设备、TTS 状态；OBS 中检查浏览器源音频选项 |
 | MLX 失败后声音变了 | 可能回退到了系统 `say`；查看控制台 TTS 错误，核对 MLX 依赖与模型是否完整 |
@@ -683,7 +724,7 @@ curl http://127.0.0.1:8795/api/state
 curl http://127.0.0.1:8010/api/admin/sessions
 ```
 
-`health` 中的 `livetalking: true` 表示服务可达，不代表舞台已经建立会话；同时查看控制台的「舞台页」状态与浏览器画面。
+`health` 中的 `renderer_ready: true` 表示所选渲染器已就绪，不代表视频已到达舞台；同时查看 `renderer_provider`、控制台的「舞台页」状态与浏览器画面。
 
 ## 14. 项目结构与接口
 

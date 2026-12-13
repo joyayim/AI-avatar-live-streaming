@@ -3,9 +3,22 @@
     "host": "127.0.0.1",
     "port": 8795
   },
+  "renderer": {
+    "provider": "livetalking"
+  },
   "livetalking": {
     "url": "http://127.0.0.1:8010",
     "avatar_id": "wav2lip256_avatar1"
+  },
+  "vidu": {
+    "model": "vidu-s3",
+    "resolution": "720p",
+    "api_base_url": "https://api.vidu.cn",
+    "api_key_env": "VIDU_API_KEY",
+    "api_key_file": "~/.config/vidu/api_key",
+    "avatar_id": "",
+    "image_uri": "",
+    "persona": ""
   },
   "llm": {
     "base_url": "http://127.0.0.1:11435/v1",

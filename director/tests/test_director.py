@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import copy
+import io
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+import aiohttp
 
 from aiohttp.test_utils import AioHTTPTestCase
 
@@ -19,6 +24,7 @@ from live.moderation import Moderator  # noqa: E402
 from live.queue import CommandQueue  # noqa: E402
 from live.room import LiveRoom  # noqa: E402
 from live.router import Command, classify, infer_danmaku_expression  # noqa: E402
+from live.vidu import ViduComponent, wav_to_pcm_frames  # noqa: E402
 
 
 class DummyHttp:
@@ -26,6 +32,95 @@ class DummyHttp:
 
 
 class TestLogic(unittest.TestCase):
+    def test_vidu_pcm_is_24khz_mono_s16le_in_20ms_frames(self):
+        src = np.zeros(2430, dtype=np.float32)
+        wav = io.BytesIO()
+        sf.write(wav, src, 24000, format="WAV", subtype="PCM_16")
+        pcm, frames = wav_to_pcm_frames(wav.getvalue())
+        self.assertEqual(len(pcm), 2430 * 2)
+        self.assertEqual(len(frames), 6)
+        self.assertTrue(all(len(frame) == 960 for frame in frames))
+
+    def test_vidu_renderer_requires_explicit_paid_start_and_config(self):
+        import asyncio
+
+        cfg = copy.deepcopy(srv.DEFAULTS)
+        cfg["renderer"] = {"provider": "vidu"}
+        cfg["vidu"] = {"api_key_env": "VIDU_API_KEY", "avatar_id": ""}
+        room = LiveRoom(ROOT, cfg, DummyHttp(), lambda: None)
+
+        blocked = asyncio.run(room.start(greet=False))
+        self.assertFalse(blocked["ok"])
+        self.assertFalse(room.live)
+
+        unconfigured = asyncio.run(room.start(greet=False, confirm_paid_renderer=True))
+        self.assertFalse(unconfigured["ok"])
+        self.assertFalse(room.live)
+        self.assertIn("API Key", unconfigured["msg"])
+
+    def test_vidu_close_reconnects_when_current_socket_rejects_hangup(self):
+        import asyncio
+        import json
+
+        class FakeSocket:
+            def __init__(self, fail_hangup=False):
+                self.closed = False
+                self.fail_hangup = fail_hangup
+                self.sent = []
+
+            async def send_json(self, message):
+                if self.fail_hangup and message.get("type") == 5:
+                    raise ConnectionError("socket write failed")
+                self.sent.append(message)
+
+            async def receive(self, timeout=None):
+                return type("Message", (), {
+                    "type": aiohttp.WSMsgType.TEXT,
+                    "data": json.dumps({"type": 2, "payload": {"conn_init_ack": {"success": True}}}),
+                })()
+
+            async def close(self):
+                self.closed = True
+
+        class FakeResponse:
+            status = 200
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def json(self, content_type=None):
+                return {"live": {"status": "ended"}}
+
+        class FakeHttp:
+            def __init__(self):
+                self.reconnected = FakeSocket()
+
+            async def ws_connect(self, *args, **kwargs):
+                return self.reconnected
+
+            def get(self, *args, **kwargs):
+                return FakeResponse()
+
+        async def run():
+            http = FakeHttp()
+            component = ViduComponent(http, {"avatar_id": "avatar"})
+            component._api_key = "test-key"
+            component.live_id = "live-1"
+            component._conn_id = "conn-1"
+            component._client_secret = "secret"
+            component._ws = FakeSocket(fail_hangup=True)
+            await component.close()
+            return component, http
+
+        component, http = asyncio.run(run())
+        self.assertIn(1, [message["type"] for message in http.reconnected.sent])
+        self.assertIn(5, [message["type"] for message in http.reconnected.sent])
+        self.assertEqual(component.live_id, "")
+        self.assertEqual(component.last_error, "")
+
     def test_moderation_blocks_and_allows(self):
         mod = Moderator.from_file(ROOT / "moderation.json")
         self.assertFalse(mod.check("u1", "加我微信").ok)
@@ -103,6 +198,24 @@ class TestLogic(unittest.TestCase):
         cmd_bg = classify("u1", "背景换成海边", 0)
         room._localize(cmd_bg)
         self.assertEqual(cmd_bg.kind, "chat")
+
+    def test_missing_motion_bank_is_reported(self):
+        import asyncio
+
+        room = LiveRoom(ROOT, copy.deepcopy(srv.DEFAULTS), DummyHttp(), lambda: None)
+        room.register_stage("motion-test", "session-test", "obs", "avatar-test")
+
+        async def fallback(sessionid, expression, duration=4.5):
+            return {"code": 0, "data": {"expression": "neutral", "available": ["neutral", "happy"]}}
+
+        async def exercise():
+            room.lt.set_expression = fallback
+            await room.trigger_expression("wave", duration=2.0)
+            await room.trigger_expression("wave", duration=2.0)
+
+        asyncio.run(exercise())
+        warnings = [item for item in room.logs if "没有「wave」动作帧库" in item["msg"]]
+        self.assertEqual(len(warnings), 1)
 
     def test_emotion_tag_extraction_and_danmaku_expressions(self):
         emotions = []
@@ -202,6 +315,21 @@ class TestDirectorHTTP(AioHTTPTestCase):
         self.assertEqual(r.status, 200)
         self.assertFalse((await r.json())["bilibili"]["connected"])
 
+    async def test_vidu_paid_start_is_confirmation_gated(self):
+        app = self.client.server.app
+        room = app["room"]
+        room.renderer_provider = "vidu"
+        room.vidu = ViduComponent(app["http"], {"api_key_env": "VIDU_API_KEY", "avatar_id": ""})
+
+        r = await self.client.request("POST", "/api/live/start", json={})
+        self.assertEqual(r.status, 409)
+        self.assertIn("确认费用", (await r.json())["msg"])
+
+        r = await self.client.request("POST", "/api/live/start", json={"confirm_paid_renderer": True})
+        self.assertEqual(r.status, 409)
+        self.assertIn("API Key", (await r.json())["msg"])
+        self.assertFalse(room.live)
+
     async def test_idle_wakeup_replies_immediately(self):
         import asyncio, time
         room = self.app["room"]
@@ -226,7 +354,6 @@ class TestDirectorHTTP(AioHTTPTestCase):
             self.assertEqual(seen, ["在吗"])
         finally:
             await room.stop()
-
 
 if __name__ == "__main__":
     unittest.main()

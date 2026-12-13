@@ -1,4 +1,4 @@
-"""One live room: danmaku in -> filter -> queue -> one line at a time -> LLM -> local TTS -> LiveTalking.
+"""One live room: danmaku in -> filter -> queue -> one line at a time -> LLM -> local TTS -> renderer.
 
 Scheduling, filtering and the warm-up topic pool follow garycaogan/gary-ai-live-avatar (live/session.py):
   * every danmaku is filtered (moderation.json) and classified by rules (router.py), no LLM, no delay
@@ -7,7 +7,7 @@ Scheduling, filtering and the warm-up topic pool follow garycaogan/gary-ai-live-
   * when the room is quiet, a warm-up topic is picked (each once per round)
 The talking pipeline follows cyber-xiaoya/cyber-xiaoya-live (bridge.py):
   LLM stream -> split into sentences -> TTS on this Mac -> audio to the renderer, sentence by sentence.
-The renderer here is LiveTalking on this Mac instead of Vidu's cloud.
+The renderer is selected between local LiveTalking and Vidu S3 Avatar Component.
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .bilibili import BilibiliDanmakuClient
 from .livetalking import LiveTalking
+from .vidu import ViduComponent
 from .llm import LLMClient, split_for_tts, SentenceStream
 from .moderation import Moderator
 from .queue import CommandQueue
@@ -63,9 +64,14 @@ class LiveRoom:
         self.llm = LLMClient(lambda: self.cfg.get("llm"))
         self.tts = TTSManager(lambda: self.cfg.get("tts"))
         self.lt = LiveTalking(http, cfg["livetalking"]["url"])
+        self.renderer_provider = str((cfg.get("renderer") or {}).get("provider") or "livetalking").lower()
+        if self.renderer_provider not in {"livetalking", "vidu"}:
+            raise ValueError(f"未知 renderer.provider: {self.renderer_provider}")
+        self.vidu = ViduComponent(http, cfg.get("vidu") or {}) if self.renderer_provider == "vidu" else None
         self.bili = BilibiliDanmakuClient(http, self._on_bili_event, self.log)
 
         self.live = False
+        self._starting = False
         self.started_at = 0.0
         self.history: deque = deque(maxlen=80)
         self.filtered: deque = deque(maxlen=80)
@@ -88,6 +94,7 @@ class LiveRoom:
         self.stats = {"danmaku": 0, "filtered": 0, "gifts": 0, "replies": 0}
 
         self.stages: dict[str, dict] = {}         # client_id -> {sessionid, role, avatar, seen}
+        self._missing_motion_warned: set[tuple[str, str]] = set()
         self.subscribers: list[asyncio.Queue] = []
         self._wake = asyncio.Event()
         self._kicked = False
@@ -125,9 +132,13 @@ class LiveRoom:
         elapsed = max(0, int(now - self.started_at)) if self.live and self.started_at else 0
         next_in = max(0.0, self.next_due - now) if (self.live and self.next_due is not None) else None
         return {
-            "live": self.live, "started_at": self.started_at, "elapsed": elapsed,
+            "live": self.live, "starting": self._starting, "started_at": self.started_at, "elapsed": elapsed,
             "next_in": next_in, "swapping": self.swapping,
             "lt_alive": self.lt_alive, "livetalking_url": self.cfg["livetalking"]["url"],
+            "renderer_provider": self.renderer_provider,
+            "renderer_status": self.vidu.status() if self.vidu else {
+                "provider": "livetalking", "ready": self.lt_alive, "configured": True,
+            },
             "bilibili": self.bili.status(),
             "stage": self.active_stage(), "stages": list(self.stages.values()),
             "current": self.current.public() if self.current else None,
@@ -204,21 +215,44 @@ class LiveRoom:
         self.last_expr_at = now
         self.active_stage()  # prune stale stages
         sids = list({st["sessionid"] for st in self.stages.values() if st.get("sessionid")})
-        if sids:
+        if self.vidu and self.vidu.active:
+            try:
+                await self.vidu.set_expression(norm)
+            except Exception as exc:  # noqa: BLE001
+                self.log("warn", f"Vidu 动作提示发送失败：{exc}")
+        elif sids:
             results = await asyncio.gather(
                 *(self.lt.set_expression(sid, norm, duration=float(duration)) for sid in sids),
                 return_exceptions=True,
             )
-            for res in results:
+            for sid, res in zip(sids, results):
                 if isinstance(res, Exception):
-                    self.log("warn", f"切换表情失败：{res}")
-                    break
+                    self.log("warn", f"切换舞台动作失败（{sid[:8]}）：{res}")
+                    continue
+                data = res.get("data") if isinstance(res, dict) else None
+                actual = data.get("expression") if isinstance(data, dict) else None
+                available = data.get("available") if isinstance(data, dict) else None
+                warning_key = (sid, norm)
+                if norm != "neutral" and actual != norm and warning_key not in self._missing_motion_warned:
+                    self._missing_motion_warned.add(warning_key)
+                    names = ", ".join(sorted(str(name) for name in (available or ["neutral"]))) or "neutral"
+                    self.log(
+                        "warn",
+                        f"形象没有「{norm}」动作帧库，当前回退到「{actual or 'neutral'}」；"
+                        f"可用动作库：{names}。可用短视频运行 "
+                        "LiveTalking/avatars/wav2lip/genmotion.py 导入。",
+                    )
+                elif actual == norm:
+                    self._missing_motion_warned.discard(warning_key)
         self.broadcast("state")
         return norm
 
     def target_sid(self) -> str | None:
         st = self.active_stage()
         return st["sessionid"] if st else None
+
+    async def renderer_alive(self) -> bool:
+        return await self.vidu.alive() if self.vidu else await self.lt.alive()
 
     # ---------- danmaku ----------
     async def _on_bili_event(self, ev: dict) -> None:
@@ -279,7 +313,7 @@ class LiveRoom:
         return {"accepted": True, "command": cmd.public()}
 
     def _localize(self, cmd: Command) -> None:
-        """Map gary's Vidu command kinds onto what a local LiveTalking avatar can do."""
+        """Map interaction commands onto the selected renderer's capabilities."""
         wardrobe: dict = self.cfg.get("wardrobe") or {}
         actions: list = self.cfg.get("actions") or []
         if cmd.kind == "reset":
@@ -299,7 +333,7 @@ class LiveRoom:
                 cmd.kind, cmd.parts, cmd.note = "chat", [], "衣柜里没有这件，按聊天处理"
             return
         if cmd.kind in VISUAL_KINDS:
-            cmd.kind, cmd.parts, cmd.note = "chat", [], "本地形象不支持换背景/道具，按聊天处理"
+            cmd.kind, cmd.parts, cmd.note = "chat", [], "当前形象不支持换背景/道具，按聊天处理"
             return
         if cmd.kind == "action":
             act = next((a for a in actions if any(k in cmd.text for k in a.get("keywords", []))), None)
@@ -315,27 +349,63 @@ class LiveRoom:
                 cmd.asset = {"name": expr, "expression": expr, "duration": dur}
 
     # ---------- show control ----------
-    async def start(self, greet: bool = True) -> dict:
+    async def start(self, greet: bool = True, confirm_paid_renderer: bool = False) -> dict:
         if self.live:
             return {"ok": True, "live": True}
-        self.lt_alive = await self.lt.alive()
-        self.live, self.started_at = True, time.time()
-        self.last_exec_at = 0.0
-        self.last_idle_at = time.time()
-        self.log("info", "开播")
-        self._sched_task = asyncio.create_task(self._scheduler())
-        greeting = self.avatar_cfg.get("greeting_instruction") if greet else ""
-        if greeting:
-            await self.trigger_expression("wave", 5.0, reason="开场打招呼")
-            self._run_speech(self._speak_llm(f"【开场】{greeting}", record=False, label="开场白", fixed_expression="wave"))
-        self.broadcast("state")
-        return {"ok": True, "live": True}
+        if self._starting:
+            return {"ok": False, "msg": "渲染引擎正在启动，请稍候"}
+        if self.vidu and not confirm_paid_renderer:
+            return {"ok": False, "msg": "启动 Vidu 会创建按时长计费的会话，请在控制台确认费用后再开始"}
+        self._starting = True
+        try:
+            if self.vidu:
+                await self.vidu.start()
+                self.lt_alive = True
+                self.broadcast("state")
+                deadline = time.monotonic() + 25
+                while self.vidu.active and time.monotonic() < deadline:
+                    if any(st.get("sessionid") == self.vidu.live_id for st in self.stages.values()):
+                        break
+                    await asyncio.sleep(0.2)
+                if not self.vidu.active or not any(
+                    st.get("sessionid") == self.vidu.live_id for st in self.stages.values()
+                ):
+                    await self.vidu.close()
+                    self.lt_alive = False
+                    self.broadcast("state")
+                    return {"ok": False, "msg": "25 秒内没有 OBS 舞台接入 Vidu RTC，会话已关闭"}
+            else:
+                self.lt_alive = await self.lt.alive()
+            self.live, self.started_at = True, time.time()
+            self.last_exec_at = 0.0
+            self.last_idle_at = time.time()
+            self.log("info", "开播")
+            self._sched_task = asyncio.create_task(self._scheduler())
+            greeting = self.avatar_cfg.get("greeting_instruction") if greet else ""
+            if greeting:
+                await self.trigger_expression("wave", 5.0, reason="开场打招呼")
+                self._run_speech(self._speak_llm(f"【开场】{greeting}", record=False, label="开场白", fixed_expression="wave"))
+            self.broadcast("state")
+            return {"ok": True, "live": True}
+        except Exception as exc:  # noqa: BLE001
+            if self.vidu:
+                await self.vidu.close()
+                self.lt_alive = False
+            self.broadcast("state")
+            self.log("error", f"渲染引擎启动失败：{exc}")
+            return {"ok": False, "msg": str(exc)}
+        finally:
+            self._starting = False
+            self.broadcast("state")
 
     async def stop(self) -> dict:
         self.live = False
         self.next_due = None
         if self._sched_task:
             self._sched_task.cancel()
+        if self.vidu:
+            await self.vidu.close()
+            self.lt_alive = False
         self._wake.set()
         self.log("info", "下播")
         self.broadcast("state")
@@ -353,7 +423,12 @@ class LiveRoom:
             h.cancel()
         self._sub_handles.clear()
         sid = self.target_sid()
-        if sid:
+        if self.vidu and self.vidu.active:
+            try:
+                await self.vidu.interrupt()
+            except Exception as e:  # noqa: BLE001
+                self.log("warn", f"打断失败：{e}")
+        elif sid:
             try:
                 await self.lt.interrupt(sid)
             except Exception as e:  # noqa: BLE001
@@ -452,7 +527,7 @@ class LiveRoom:
                 await self._speak_and_wait(self._speak_llm(f"【弹幕】{cmd.user}：{cmd.text}", label="聊天"))
             elif cmd.kind == "action":
                 asset = cmd.asset or {}
-                if asset.get("audiotype") is not None and self.target_sid():
+                if asset.get("audiotype") is not None and self.target_sid() and not self.vidu:
                     await self.lt.set_audiotype(self.target_sid(), asset["audiotype"])
                 if asset.get("name"):
                     prompt = f"观众{cmd.user}让你{cmd.text}，你正在配合做「{asset['name']}」，像平时聊天那样随口接一句。"
@@ -597,10 +672,13 @@ class LiveRoom:
                     wav, dur = await self.tts.synth(s)
                     if gen != self._gen:
                         return
-                    results = await asyncio.gather(
-                        *(self.lt.push_audio(u, wav) for u in sids),
-                        return_exceptions=True,
-                    )
+                    if self.vidu:
+                        results = [await self.vidu.push_speech(s, wav)]
+                    else:
+                        results = await asyncio.gather(
+                            *(self.lt.push_audio(u, wav) for u in sids),
+                            return_exceptions=True,
+                        )
                     for res in results:
                         if isinstance(res, Exception):
                             self.log("warn", f"[{label}] 推送音频失败：{res}")

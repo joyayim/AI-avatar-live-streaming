@@ -1,12 +1,12 @@
 """AI 数字人直播 · 导播服务 (Mac)
 
-  弹幕 ──▶ /api/danmaku ──▶ 过滤 ▸ 识别 ▸ 排队 ──▶ LLM(人设) ──▶ 本机 TTS(MLX OmniVoice) ──▶ LiveTalking 本地渲染
-                                                                                         │ WebRTC
+  弹幕 ──▶ /api/danmaku ──▶ 过滤 ▸ 识别 ▸ 排队 ──▶ LLM(人设) ──▶ 本机 TTS(MLX OmniVoice) ──▶ 渲染器
+                                                                                         │ WebRTC / Vidu RTC
   OBS 浏览器源 ◀── /stage  (数字人画面 + 字幕 + 弹幕 + 说明卡 + "AI 实时生成画面"标识) ◀──┘
   /console  主播控制台：开播/下播、模拟弹幕、直接说话、打断、队列、过滤记录、音色切换
 
 Ports: this service 8795 (same as cyber-xiaoya-live, so its danmaku collector posts here unchanged),
-LiveTalking 8010.
+LiveTalking 8010 when the local renderer is selected; Vidu uses the cloud component service.
 """
 from __future__ import annotations
 
@@ -28,7 +28,11 @@ from live.room import LiveRoom  # noqa: E402
 
 DEFAULTS = {
     "server": {"host": "127.0.0.1", "port": 8795},
+    "renderer": {"provider": "livetalking"},
     "livetalking": {"url": "http://127.0.0.1:8010", "avatar_id": ""},
+    "vidu": {"model": "vidu-s3", "resolution": "720p", "api_base_url": "https://api.vidu.cn",
+             "api_key_env": "VIDU_API_KEY", "api_key_file": "~/.config/vidu/api_key",
+             "avatar_id": "", "image_uri": "", "persona": ""},
     "llm": {"base_url": "", "model": "", "api_key": "", "key_file": "", "temperature": 0.8,
             "max_tokens": 200, "history_turns": 12, "fallback_models": []},
     "tts": {"provider": "mlx", "voice": "", "voices_dir": "voices", "mlx_model": "mlx-community/OmniVoice-bfloat16",
@@ -128,8 +132,16 @@ def build_app(cfg: dict) -> web.Application:
         app["http"] = aiohttp.ClientSession()
         room = LiveRoom(ROOT, cfg, app["http"], make_saver(cfg))
         app["room"] = room
-        room.lt_alive = await room.lt.alive()
-        if room.lt_alive:
+        room.lt_alive = await room.renderer_alive()
+        if room.renderer_provider == "vidu":
+            status = room.vidu.status()
+            if status["ready"]:
+                room.log("info", "Vidu 组件会话已连接")
+            elif not status["configured"]:
+                room.log("warn", "Vidu 尚未配置 API Key 和形象 ID；不会自动启动计费会话")
+            else:
+                room.log("info", "Vidu 组件已配置；点击控制台「开播」并确认费用后创建会话")
+        elif room.lt_alive:
             room.log("info", f"LiveTalking 已连接：{cfg['livetalking']['url']}")
         else:
             room.log("warn", f"LiveTalking 未启动（{cfg['livetalking']['url']}），先运行 启动-数字人直播-Mac.command")
@@ -140,19 +152,25 @@ def build_app(cfg: dict) -> web.Application:
         bili_cfg = cfg.get("bilibili") or {}
         if bili_cfg.get("auto_connect") and int(bili_cfg.get("room_id") or 0) > 0:
             await room.connect_bilibili(int(bili_cfg["room_id"]))
-        if (cfg.get("schedule") or {}).get("auto_start"):
+        if (cfg.get("schedule") or {}).get("auto_start") and room.renderer_provider == "livetalking":
             await room.start(greet=False)
+        elif (cfg.get("schedule") or {}).get("auto_start"):
+            room.log("warn", "已跳过 Vidu 自动开播，避免未确认时启动按时长计费会话")
 
     async def health_poll(room):
         try:
             while True:
                 await asyncio.sleep(2 if not room.lt_alive else 10)
-                alive = await room.lt.alive()
+                alive = await room.renderer_alive()
                 if alive != room.lt_alive:
                     room.lt_alive = alive
-                    room.log("info" if alive else "warn",
-                             f"LiveTalking {'已上线' if alive else '连接断开'}：{cfg['livetalking']['url']}")
+                    label = "Vidu 组件" if room.renderer_provider == "vidu" else "LiveTalking"
+                    detail = "已上线" if alive else "连接断开"
+                    room.log("info" if alive else "warn", f"{label} {detail}")
                     room.broadcast("state")
+                    if room.vidu and room.live and not alive:
+                        await room.stop()
+                        room.log("warn", "Vidu 连接异常，已自动停止直播调度并尝试关闭计费会话")
         except asyncio.CancelledError:
             pass
 
@@ -171,6 +189,8 @@ def build_app(cfg: dict) -> web.Application:
                 task.cancel()
         if app.get("room"):
             await app["room"].bili.stop()
+            if app["room"].vidu:
+                await app["room"].vidu.close()
         await app["http"].close()
 
     app.on_startup.append(on_startup)
@@ -202,7 +222,9 @@ def build_app(cfg: dict) -> web.Application:
         lt_url = cfg["livetalking"]["url"]
         avatar = wardrobe.get(room.outfit) if room.outfit else cfg["livetalking"].get("avatar_id", "")
         return ok({"livetalking": lt_url, "avatar": avatar or "", "panel": panel,
-                   "name": room.avatar_cfg.get("name")})
+                   "name": room.avatar_cfg.get("name"), "renderer_provider": room.renderer_provider,
+                   "renderer_ready": room.lt_alive,
+                   "vidu_rtc": room.vidu.rtc_config() if room.vidu else None})
 
     async def danmaku(req):
         b = await body_of(req)
@@ -215,7 +237,15 @@ def build_app(cfg: dict) -> web.Application:
         return ok(await R(req).ingest(user, text, gift, source, gift_item=gift_item))
 
     async def live_on(req):
-        return ok(await R(req).start())
+        body = await body_of(req)
+        room = R(req)
+        remote = (req.remote or "").removeprefix("::ffff:")
+        if room.vidu and remote not in {"127.0.0.1", "::1"}:
+            return web.json_response({"ok": False, "msg": "Vidu 计费开播只允许从 Mac 本机控制台发起"}, status=403)
+        result = await room.start(confirm_paid_renderer=body.get("confirm_paid_renderer") is True)
+        if not result.get("ok"):
+            return web.json_response(result, status=409)
+        return ok(result)
 
     async def live_off(req):
         return ok(await R(req).stop())
@@ -259,6 +289,8 @@ def build_app(cfg: dict) -> web.Application:
                                                  duration=float(b.get("duration") or 4.5),
                                                  reason="控制台触发")
             return ok({"expression": expr})
+        if room.vidu:
+            return ok({"note": "Vidu 组件通过自然语言动作提示控制表演"})
         if not sid:
             return ok({"ok": False, "msg": "舞台页未连接"})
         await room.lt.set_audiotype(sid, int(b.get("audiotype", 1)))
@@ -293,6 +325,8 @@ def build_app(cfg: dict) -> web.Application:
 
     async def lt_offer(req):
         """Proxy WebRTC SDP /offer to LiveTalking so /stage stays same-origin (no CORS/mixed-port issues)."""
+        if cfg.get("renderer", {}).get("provider", "livetalking") == "vidu":
+            return web.json_response({"code": -1, "msg": "当前渲染器使用 Vidu RTC"}, status=409)
         b = await body_of(req)
         lt_url = cfg["livetalking"]["url"].rstrip("/")
         if not b.get("avatar") and cfg["livetalking"].get("avatar_id"):
@@ -376,8 +410,11 @@ def build_app(cfg: dict) -> web.Application:
 
     async def health(req):
         room = R(req)
-        room.lt_alive = await room.lt.alive()
-        return ok({"livetalking": room.lt_alive, "tts": room.tts.status(), "bilibili": room.bili.status()})
+        room.lt_alive = await room.renderer_alive()
+        return ok({"livetalking": room.lt_alive if room.renderer_provider == "livetalking" else None,
+                   "renderer_provider": room.renderer_provider, "renderer_ready": room.lt_alive,
+                   "renderer_status": room.vidu.status() if room.vidu else None,
+                   "tts": room.tts.status(), "bilibili": room.bili.status()})
 
     async def bili_connect(req):
         b = await body_of(req)

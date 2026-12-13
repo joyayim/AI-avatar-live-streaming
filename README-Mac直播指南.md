@@ -3,7 +3,8 @@
 > 完整的安装、配置、模型准备、弹幕与 OBS 操作教程已整理到根目录 **[README.md](README.md)**。新安装请从该教程的第 1 步开始；下文保留原本的本机使用笔记。
 
 本方案专为 **Apple Silicon Mac（M1/M2/M3/M4/M5）** 打造，融合了以下三个开源项目的核心能力：
-- **[lipku/LiveTalking](https://github.com/lipku/LiveTalking)**（`:8010`）：本地 PyTorch MPS 实时口型驱动 + WebRTC 推流（零云端渲染费）。
+- **Vidu S3 Avatar Component**：可选的云端实时数字人渲染；切换到 Vidu 时需先配置形象 ID 和密钥。
+- **[lipku/LiveTalking](https://github.com/lipku/LiveTalking)**（`:8010`）：本地 PyTorch MPS 实时口型驱动 + WebRTC 推流，可作为备用渲染器（零云端渲染费）。
 - **[cyber-xiaoya/cyber-xiaoya-live](https://github.com/cyber-xiaoya/cyber-xiaoya-live)**（Mac 版）：本机 **MLX OmniVoice** 离线语音合成与零样本声音克隆、`edge-tts` / macOS `say` 热切换、流式分句与抖音弹幕转发。
 - **[garycaogan/gary-ai-live-avatar](https://github.com/garycaogan/gary-ai-live-avatar)**（`:8795`）：弹幕安全过滤（`moderation.json`）、规则识别与礼物优先排队（`queue.py`/`router.py`）、OBS 分层舞台页 `/stage` 与主播控制台 `/console`。
 
@@ -60,7 +61,34 @@
 
 ---
 
-## 五、接 OBS 推流与抖音直播伴侣
+## 五、Vidu 实时数字人（可选渲染器）
+
+Vidu 组件版接收本项目生成的中文语音和回复文本，再返回 RTC 数字人画面；聊天模型和 TTS 仍在 Mac 运行。请先在 Vidu 控制台创建/导入形象，并把 Vidu 提供的 `avatar_id` 写入 `director/config.json` 的 `vidu.avatar_id`。项目只会把配置的 Vidu 形象标识/资源地址和回复文本、合成语音用于渲染，不会自动上传聊天或弹幕附件中的图片。
+
+API Key 不要放进 `config.json` 或同步到 iCloud。默认从本机文件 `~/.config/vidu/api_key` 读取，也支持环境变量 `VIDU_API_KEY`。创建密钥文件时使用你自己的终端编辑器，并限制读取权限：
+
+```bash
+mkdir -p ~/.config/vidu
+chmod 700 ~/.config/vidu
+nano ~/.config/vidu/api_key
+chmod 600 ~/.config/vidu/api_key
+```
+
+将 `renderer.provider` 设为 `vidu`。Vidu 会话按服务当前规则计费；费用可能变化，开播前请以 Vidu 控制台显示的资费与条款为准。控制台会先弹出确认，应用不会随 Mac 启动自动建立 Vidu 会话。点击「开播」后，OBS 舞台需在 25 秒内加入 RTC 并收到数字人画面，否则应用会尝试结束会话。
+
+你在 Parallels 的 Windows 虚拟机里同时使用 OBS 和哔哩哔哩直播姬，接线如下：
+
+先把 `director/config.json` 的 `server.host` 设为 `0.0.0.0`，重启导播服务，再从 Windows 测试 Mac 的 `8795` 页面。该控制台没有登录保护，只让可信的 Parallels 私有网络访问，不要将端口映射到公网。
+
+1. Mac 一键启动项目后，在 Windows OBS 添加浏览器源，指向 `http://<Mac 在 Parallels 网络中的地址>:8795/stage?obs=1&role=obs&layer=avatar`，尺寸设为 `1080×1920`。勾选浏览器源的「通过 OBS 控制音频」，并关闭「不可见时关闭源」，让 RTC 连接保持在线。
+2. OBS 选择「启动虚拟摄像机」；在哔哩哔哩直播姬里把 OBS Virtual Camera 选作视频设备。OBS 虚拟摄像机只传视频，数字人声音要单独路由。
+3. 如直播姬没有可直接选择的 OBS 音频设备，可在 Windows 虚拟机里安装 VB-CABLE 并重启。OBS 的「设置 → 音频 → 高级」将监听设备选为 `CABLE Input`；在「高级音频属性」里把舞台浏览器源设为「监听并输出」。直播姬的麦克风/音频输入选择 `CABLE Output`，并确认 OBS 混音器电平和直播姬音量表都有反应，避免同时采集另一支麦克风造成回声。
+4. 先打开 OBS 场景并让浏览器源保持可见，再回 Mac 本机控制台点击「开播」并确认费用。应用创建 Vidu 会话后，OBS 舞台会自动加入 RTC；结束时先停止直播姬的对外直播，再点「下播」结束 Vidu 会话。
+
+Parallels 的 Windows 与 Mac 网络互通、浏览器能访问 Mac 的 `8795` 端口，以及直播姬实际识别 OBS 虚拟摄像机和音频路由，仍需在这台虚拟机里做一次画面/声音测试。此文档不调用付费接口。
+VB-CABLE 安装包与设备命名以 [VB-Audio 官方页面](https://vb-audio.com/Cable/) 为准；Mac 导播服务在 `0.0.0.0:8795` 监听时，首次访问也可能需要在 macOS 防火墙中允许该服务。
+
+## 六、接 OBS 推流与抖音直播伴侣
 
 ### 方式 1：手动在 OBS 添加浏览器源
 - **竖屏完整画面（1080×1920）**：`http://127.0.0.1:8795/stage?obs=1&role=obs&layer=all`
@@ -82,7 +110,7 @@ director/.venv/bin/python director/tools/obs_control.py setup douyin --camera Fa
 
 ---
 
-## 六、接入真实直播间弹幕
+## 七、接入真实直播间弹幕
 
 - **任意平台通用接口**：向 `http://127.0.0.1:8795/api/danmaku` 发送 POST JSON（同时兼容 `{"user","text","gift"}` 和 `cyber-xiaoya-danmaku` 的 `{"nick","content","kind","gift_value"}`）。
 - **抖音弹幕转发**：配合 `douyinLive`（`ws://127.0.0.1:1089`）运行：
@@ -92,7 +120,7 @@ director/.venv/bin/python director/tools/obs_control.py setup douyin --camera Fa
 
 ---
 
-## 七、直播前检查清单
+## 八、直播前检查清单
 
 1. Mac 插好电源，系统设置关闭「显示器关闭时防止自动睡眠」。
 2. 点击控制台 **「一键热机打招呼」**，让 MLX OmniVoice 完成首次图编译（约 2~3 秒），正式开播零首句卡顿。

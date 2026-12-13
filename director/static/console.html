@@ -99,7 +99,7 @@
 <header>
   <h1>Mac 本地 AI 数字人直播台</h1>
   <span id="liveChip" class="chip">未开播</span>
-  <span id="ltChip" class="chip">LiveTalking 检测中…</span>
+  <span id="ltChip" class="chip">渲染引擎检测中…</span>
   <span id="stageChip" class="chip">舞台页未连接</span>
   <span id="ttsChip" class="chip">TTS 加载中…</span>
   <span id="llmChip" class="chip">LLM 未配置</span>
@@ -120,7 +120,7 @@
       <button id="nextBtn" type="button">立即下一条</button>
       <button id="resetMemBtn" type="button">清空记忆</button>
     </div>
-    <p class="note">打开右上角「竖屏舞台」并点击开启声音后，LiveTalking 画面与嘴型就会随语音实时同步；未开舞台页时也会按空跑模式在日志输出台词。</p>
+    <p class="note">打开 OBS 舞台后，数字人画面与语音会实时同步。Vidu 模式需先在 Mac 本机控制台确认计费开播；未连上舞台时台词只会写入日志。</p>
     <div id="notice" class="notice" role="alert"></div>
     <div class="stats">
       <div class="stat"><span>已播</span><b id="elapsed">0:00</b></div>
@@ -328,7 +328,16 @@ async function sendDanmaku(textOverride, giftOverride) {
 
 $("sendDmBtn").onclick = () => sendDanmaku();
 $("dmText").addEventListener("keydown", (e) => { if (e.key === "Enter") sendDanmaku(); });
-$("startBtn").onclick = () => api("/api/live/start", {}).catch((e) => showNotice(e.message));
+$("startBtn").onclick = async () => {
+  const useVidu = lastState && lastState.renderer_provider === "vidu";
+  if (useVidu && !window.confirm("将启动按 Vidu 当前资费计费的数字人会话，费用以 Vidu 控制台显示为准，会持续计费直到停止。确认开播？")) return;
+  try {
+    await api("/api/live/start", useVidu ? { confirm_paid_renderer: true } : {});
+    showNotice("");
+  } catch (e) {
+    showNotice(e.message);
+  }
+};
 $("stopBtn").onclick = () => api("/api/live/stop", {}).catch((e) => showNotice(e.message));
 $("interruptBtn").onclick = () => api("/api/interrupt", {}).catch((e) => showNotice(e.message));
 $("nextBtn").onclick = () => api("/api/next", {}).catch((e) => showNotice(e.message));
@@ -419,9 +428,22 @@ function renderState(s) {
   $("liveChip").textContent = s.live ? "直播中" : "未开播";
   $("liveChip").className = "chip " + (s.live ? "ok" : "");
 
-  $("ltChip").textContent = s.lt_alive ? "LiveTalking 在线 (:8010)" : "LiveTalking 离线";
-  $("ltChip").className = "chip " + (s.lt_alive ? "ok" : "err");
-  if (s.livetalking_url) $("ltAdminLink").href = s.livetalking_url.replace(/\/$/, "") + "/avatars.html";
+  const renderer = s.renderer_status || {};
+  if (s.renderer_provider === "vidu") {
+    let rendererText = "Vidu 待机";
+    if (renderer.error) rendererText = "Vidu 会话状态需检查";
+    else if (!renderer.configured) rendererText = `Vidu 缺少 ${(renderer.missing || []).join("、")}`;
+    else if (renderer.active) rendererText = `Vidu 已连接 · ${fmtSec(renderer.elapsed || 0)}`;
+    $("ltChip").textContent = rendererText;
+    $("ltChip").className = "chip " + (renderer.error || !renderer.configured ? "err" :
+      (renderer.active ? "ok" : "warn"));
+    $("ltAdminLink").hidden = true;
+  } else {
+    $("ltChip").textContent = s.lt_alive ? "LiveTalking 在线 (:8010)" : "LiveTalking 离线";
+    $("ltChip").className = "chip " + (s.lt_alive ? "ok" : "err");
+    $("ltAdminLink").hidden = false;
+    if (s.livetalking_url) $("ltAdminLink").href = s.livetalking_url.replace(/\/$/, "") + "/avatars.html";
+  }
 
   $("stageChip").textContent = s.stage ? `舞台已连 (${s.stage.role} · ${s.stage.sessionid.slice(0, 6)})` : "舞台页未连接";
   $("stageChip").className = "chip " + (s.stage ? "ok" : "warn");
@@ -440,7 +462,8 @@ function renderState(s) {
   if (document.activeElement !== $("biliRoom") && !$("biliRoom").value && bili.room_id) $("biliRoom").value = bili.room_id;
   $("biliStats").textContent = bili.connected ? `已连接房间 ${bili.room_id} · 已收实时弹幕 ${bili.received || 0} 条` : (bili.last_error ? `断开：${bili.last_error}` : "未连接");
 
-  $("startBtn").disabled = !!s.live;
+  $("startBtn").disabled = !!s.live || !!s.starting ||
+    (s.renderer_provider === "vidu" && (!renderer.configured || !!renderer.error));
   $("stopBtn").disabled = !s.live;
   $("elapsed").textContent = fmtSec(s.elapsed || 0);
   $("stDanmaku").textContent = s.stats.danmaku || 0;

@@ -235,6 +235,9 @@ let state = {};
 let stageCfg = {};
 let currentAvatar = "";
 let pc = null;
+let aliRtc = null;
+let aliRtcLiveId = "";
+let aliRtcScriptPromise = null;
 let sessionid = "";
 let connecting = false;
 let nextAt = null;
@@ -269,7 +272,9 @@ if (OBS) {
 }
 
 addEventListener("pagehide", () => {
-  if (sessionid) {
+  const activeSid = sessionid;
+  closeViduRTC(false).catch(() => {});
+  if (activeSid) {
     navigator.sendBeacon("/api/stage/release", new Blob(
       [JSON.stringify({ client_id: CLIENT_ID })],
       { type: "application/json" }
@@ -301,7 +306,8 @@ function showError(msg, offerRetry = false) {
     b.onclick = () => {
       retryCount = 0;
       showError("");
-      connectWebRTC(currentAvatar);
+      if (stageCfg.renderer_provider === "vidu") connectViduRTC(stageCfg.vidu_rtc);
+      else connectWebRTC(currentAvatar);
     };
     el.append(" ", b);
   }
@@ -352,6 +358,7 @@ async function loadStageConfig() {
     if (!currentAvatar) currentAvatar = stageCfg.avatar || "";
     updateThumb(currentAvatar);
     renderPanel();
+    await syncRenderer();
   } catch {}
 }
 
@@ -367,9 +374,18 @@ function renderState(s) {
 
   const hasVideo = !!$("videoBox").querySelector("video");
   if (!hasVideo) {
-    $("placeholderText").textContent = s.lt_alive === false
-      ? "LiveTalking 未启动（请先运行 启动-数字人直播-Mac.command）"
-      : (connecting ? "正在连接本地数字人画面…" : (s.live ? "直播已开播，准备画面…" : "本地待机中 · 可随时开口测试"));
+    if (s.renderer_provider === "vidu") {
+      const viduStatus = s.renderer_status || {};
+      const configured = viduStatus.configured;
+      $("placeholderText").textContent = !configured
+        ? `Vidu 待配置：${(viduStatus.missing || ["API Key 和形象 ID"]).join("、")}`
+        : (s.live ? (connecting ? "正在连接 Vidu 数字人画面…" : "Vidu 已启动，正在接入 RTC 画面…")
+          : "Vidu 待机中 · 在控制台确认计费后开播");
+    } else {
+      $("placeholderText").textContent = s.lt_alive === false
+        ? "LiveTalking 未启动（请先运行 启动-数字人直播-Mac.command）"
+        : (connecting ? "正在连接本地数字人画面…" : (s.live ? "直播已开播，准备画面…" : "本地待机中 · 可随时开口测试"));
+    }
   }
 
   nextAt = s.next_in != null ? Date.now() + s.next_in * 1000 : null;
@@ -475,6 +491,128 @@ async function closeWebRTC(notifyRelease = true) {
   }
 }
 
+function loadAliRtcSdk() {
+  if (window.AliRtcEngine) return Promise.resolve();
+  if (aliRtcScriptPromise) return aliRtcScriptPromise;
+  aliRtcScriptPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://g.alicdn.com/apsara-media-box/imp-web-rtc/7.1.9/aliyun-rtc-sdk.js";
+    script.onload = () => window.AliRtcEngine ? resolve() : reject(new Error("AliRTC SDK 未加载"));
+    script.onerror = () => reject(new Error("无法加载 AliRTC SDK；请检查 Windows 虚拟机能否访问阿里云 CDN"));
+    document.head.append(script);
+  });
+  return aliRtcScriptPromise;
+}
+
+async function closeViduRTC(notifyRelease = true) {
+  const oldSid = sessionid;
+  sessionid = "";
+  aliRtcLiveId = "";
+  const engine = aliRtc;
+  aliRtc = null;
+  if (engine) {
+    try { await engine.leaveChannel(); } catch {}
+    try { await engine.destroy(); } catch {}
+  }
+  $("videoBox").innerHTML = "";
+  $("audio").srcObject = null;
+  $("placeholder").style.display = "";
+  $("placeholderText").style.display = "";
+  if (notifyRelease && oldSid) {
+    await post("/api/stage/release", { client_id: CLIENT_ID }).catch(() => {});
+  }
+}
+
+async function connectViduRTC(rtcInfo) {
+  if (NO_RTC || connecting || !rtcInfo || !rtcInfo.live_id) return;
+  if (aliRtc && aliRtcLiveId === rtcInfo.live_id) return;
+  connecting = true;
+  let videoTimeout = 0;
+  clearTimeout(retryTimer);
+  showError("");
+  try {
+    await closeViduRTC(false);
+    await loadAliRtcSdk();
+    const Engine = window.AliRtcEngine;
+    const support = await Engine.isSupported();
+    if (!support || support.support === false) throw new Error("当前浏览器不支持 AliRTC");
+    const engine = Engine.getInstance();
+    aliRtc = engine;
+    aliRtcLiveId = rtcInfo.live_id;
+    let resolveVideoReady;
+    const videoReady = new Promise((resolve) => { resolveVideoReady = resolve; });
+    engine.publishLocalAudioStream(false);
+    engine.publishLocalVideoStream(false);
+    engine.on("videoSubscribeStateChanged", (uid, _oldState, newState) => {
+      if (engine !== aliRtc) return;
+      if (newState === 3) {
+        const video = document.createElement("video");
+        video.autoplay = true;
+        video.playsInline = true;
+        video.muted = true;
+        video.style.cssText = "width:100%;height:100%;object-fit:contain";
+        $("videoBox").replaceChildren(video);
+        engine.setRemoteViewConfig(video, uid, 1);
+        video.play().catch(() => {});
+        $("placeholder").style.display = "none";
+        $("placeholderText").style.display = "none";
+        showError("");
+        resolveVideoReady();
+      } else if (newState === 1 && engine === aliRtc) {
+        engine.setRemoteViewConfig(null, uid, 1);
+        $("videoBox").replaceChildren();
+        $("placeholder").style.display = "";
+        $("placeholderText").style.display = "";
+      }
+    });
+    engine.on("remoteUserOnLineNotify", () => {
+      if (engine === aliRtc) showError("");
+    });
+    engine.on("remoteUserOffLineNotify", (uid) => {
+      if (engine === aliRtc) engine.setRemoteViewConfig(null, uid, 1);
+    });
+    await engine.joinChannel(rtcInfo.token, rtcInfo.user_id);
+    if (engine !== aliRtc) return;
+    await Promise.race([
+      videoReady,
+      new Promise((_, reject) => {
+        videoTimeout = setTimeout(() => reject(new Error("已加入 RTC，但 18 秒内没有收到数字人视频流")), 18000);
+      }),
+    ]);
+    clearTimeout(videoTimeout);
+    if (engine !== aliRtc) return;
+    sessionid = String(rtcInfo.live_id);
+    await post("/api/stage/register", {
+      client_id: CLIENT_ID,
+      sessionid,
+      role: ROLE,
+      avatar: stageCfg.avatar || "",
+    });
+    retryCount = 0;
+  } catch (err) {
+    await closeViduRTC(true);
+    scheduleReconnect(`Vidu RTC 连接失败：${err.message || err}`);
+  } finally {
+    clearTimeout(videoTimeout);
+    connecting = false;
+  }
+}
+
+async function syncRenderer() {
+  if (NO_RTC) return;
+  if (stageCfg.renderer_provider === "vidu") {
+    if (pc) await closeWebRTC(true);
+    if (stageCfg.vidu_rtc) {
+      await connectViduRTC(stageCfg.vidu_rtc);
+    } else if (aliRtc || sessionid) {
+      await closeViduRTC(true);
+    }
+    return;
+  }
+  if (aliRtc) await closeViduRTC(true);
+  if (!pc) connectWebRTC(stageCfg.avatar || "");
+}
+
 function waitIceComplete(peer, timeoutMs = 1500) {
   if (peer.iceGatheringState === "complete") return Promise.resolve();
   return new Promise((resolve) => {
@@ -554,7 +692,10 @@ function scheduleReconnect(msg) {
   const delay = Math.min(15000, 2000 * retryCount);
   showError(`${msg}（${Math.round(delay / 1000)} 秒后重试）`, true);
   clearTimeout(retryTimer);
-  retryTimer = setTimeout(() => connectWebRTC(currentAvatar), delay);
+  retryTimer = setTimeout(() => {
+    if (stageCfg.renderer_provider === "vidu") connectViduRTC(stageCfg.vidu_rtc);
+    else connectWebRTC(currentAvatar);
+  }, delay);
 }
 
 function connectSSE() {
@@ -564,11 +705,13 @@ function connectSSE() {
       const msg = JSON.parse(e.data);
       if (msg.event === "hello" || msg.event === "state" || msg.event === "command" || msg.event === "danmaku") {
         scheduleFetchState();
+        loadStageConfig();
       } else if (msg.event === "subtitle") {
         $("subtitle").textContent = SHOW_SUB ? ((msg.data && msg.data.text) || "") : "";
       } else if (msg.event === "switch_avatar" && !NO_RTC) {
         const nextAvatar = (msg.data && msg.data.avatar) || stageCfg.avatar || "";
-        connectWebRTC(nextAvatar);
+        if (stageCfg.renderer_provider === "vidu") syncRenderer();
+        else connectWebRTC(nextAvatar);
       }
     } catch {}
   };
@@ -584,7 +727,7 @@ function connectSSE() {
   await fetchState();
   connectSSE();
   if (!NO_RTC) {
-    connectWebRTC(stageCfg.avatar || "");
+    await syncRenderer();
   }
 })();
 </script>
