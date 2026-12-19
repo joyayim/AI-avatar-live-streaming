@@ -512,12 +512,17 @@ ffmpeg -i "$HOME/Movies/my-avatar-wave.mp4" -t 8 -an \
 ```bash
 LiveTalking/.venv/bin/python LiveTalking/avatars/wav2lip/genmotion.py \
   --video LiveTalking/data/input/my-avatar-wave.mp4 \
-  --avatar-id my_avatar --action wave --img-size 256 --face-det-batch-size 4
+  --avatar-id my_avatar --action wave --img-size 256 --face-det-batch-size 4 \
+  --shared-rest-pose --playback once
 ```
 
 可为 `happy`、`shy`、`curious`、`heart`、`wink` 等已配置的动作分别导入视频；需要更自然的常态说话/待机时，也可导入轻微呼吸、点头的 `neutral` 片段。生成结果写入 `LiveTalking/data/avatars/my_avatar/expressions/<动作名>/`，默认不覆盖已有动作库。若要把原有静态帧库换成真实动作视频，在命令末尾添加 `--replace`；工具会先生成并校验新帧，再切换，失败时保留旧库。完成后重启 LiveTalking，让它重新载入帧库，再通过控制台或弹幕测试。没有相应动作库时，导播日志会提示回退状态与当前可用库。
 
 动作素材应尽量是自然连续片段，而不是单张摆拍照；说话段落会按帧循环并由 Wav2Lip 同步嘴型。镜头和人脸位置差异过大、手遮挡嘴部或背景变化明显，都会造成融合跳动，需重新选取更匹配的片段。
+
+导入器会把素材统一到 25 FPS，并保存 `motion.json`。连续视频默认正向循环，不再来回倒放；挥手等单次动作可用 `--playback once`，完成后保持最后一帧。只有素材首尾都回到同一个待机姿势时才加 `--shared-rest-pose`：播放器会先完成当前手势再切换，不会把手臂画面平移或把两个姿势叠在一起。旧帧库没有 `motion.json` 时保留原有播放方式。
+
+`video_gen/build_video_avatar.py` 可把一组机位一致的本地连续视频建立为独立形象，保留旧形象供回退。这里的身体动作来自预先生成或录制的视频，Wav2Lip 在播放时同步口型；它仍然不是可任意控制关节的 3D 人物，也不能自动达到参考项目所用 Vidu 实时生成模型的动作范围。
 
 ## 10. 接入真实直播间弹幕
 

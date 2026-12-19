@@ -47,6 +47,7 @@ from fractions import Fraction
 
 from utils.logger import logger
 from utils.image import read_imgs,mirror_index
+from utils.motion import frame_index, can_switch_motion
 
 # class State(Enum):
 #     INIT=0
@@ -79,8 +80,12 @@ class BaseAvatar:
         self.custom_audio_index = {}
         self.custom_index = {}
         self.expression_banks = {}
+        self.motion_settings = {}
         self.current_expression = "neutral"
         self.expr_expire_at = 0.0
+        self._expr_started_at = 0.0
+        self._expr_pending = False
+        self._expr_duration = 0.0
         self.msgqueues = []
         # self.custom_opt = {}
         self.__loadcustom()
@@ -338,7 +343,12 @@ class BaseAvatar:
         norm = (expr or "neutral").strip().lower()
         if not self.expression_banks or norm not in self.expression_banks:
             norm = "neutral"
+        prev = self.current_expression
         self.current_expression = norm
+        if norm != prev:
+            self._expr_started_at = time.time()
+            self._expr_pending = True
+        self._expr_duration = max(0.0, float(duration or 0.0))
         if norm != "neutral" and duration and duration > 0:
             self.expr_expire_at = time.time() + float(duration)
         else:
@@ -353,6 +363,12 @@ class BaseAvatar:
     def get_avatar_length(self, expr: str = "neutral"):
         frames, _, _ = self.get_expression_bank(expr)
         return max(1, len(frames))
+
+    def get_frame_index(self, expr, index):
+        return frame_index(
+            self.get_avatar_length(expr), index,
+            self.motion_settings.get(expr, {}).get("playback", "mirror"),
+        )
         
     def inference(self, quit_event):
         index = 0
@@ -370,14 +386,10 @@ class BaseAvatar:
             except queue.Empty:
                 continue
 
-            if self.expr_expire_at > 0 and time.time() >= self.expr_expire_at:
+            if not self._expr_pending and self.expr_expire_at > 0 and time.time() >= self.expr_expire_at:
                 self.current_expression = "neutral"
                 self.expr_expire_at = 0.0
-            expr = self.current_expression
-            if expr != last_expr:
-                index = 0
-                last_expr = expr
-            length = self.get_avatar_length(expr)
+                self._expr_started_at = time.time()
                 
             is_all_silence = True
             audio_frames: list[AudioFrameData] = []
@@ -387,16 +399,37 @@ class BaseAvatar:
                     is_all_silence = False               
                 audio_frames.append(audioframe)
 
-             # 检测状态变化
+            # 检测状态变化，并在说话时自动切入自然手势 talk 动作库
             current_speaking = not is_all_silence
+            expr = self.current_expression
+            if current_speaking and self.expression_banks and "talk" in self.expression_banks:
+                if expr == "neutral":
+                    expr = "talk"
+                elif expr == "happy" and not self.motion_settings.get(expr) and (time.time() - getattr(self, "_expr_started_at", 0.0)) > 2.2:
+                    expr = "talk"
 
-            if is_all_silence: #全为静音数据，只需要取fullimg，不需要推理
+            if expr != last_expr:
+                if can_switch_motion(self.get_avatar_length(last_expr), index, self.batch_size,
+                                     self.motion_settings.get(last_expr, {})):
+                    index = 0
+                    last_expr = expr
+                else:
+                    expr = last_expr
+            if expr == self.current_expression and self._expr_pending:
+                # A queued gesture's duration starts when it can actually play.
+                self.expr_expire_at = (time.time() + self._expr_duration
+                                       if expr != "neutral" and self._expr_duration else 0.0)
+                self._expr_pending = False
+            # When a conversational gesture finishes after the audio, keep its
+            # body moving but use silence mel to close the source video's mouth.
+            animate_silent_mouth = self.motion_settings.get(expr, {}).get("silence_lips", False)
+            if is_all_silence and not animate_silent_mouth:
                 for i in range(self.batch_size):
-                    idx = mirror_index(length, index)
+                    idx = self.get_frame_index(expr, index)
                     self.res_frame_queue.put((None, audio_frames[i*2:i*2+2], (expr, idx)))
                     index = index + 1
             else:
-                if current_speaking and not last_speaking and self.custom_index.get(1) is not None: #从静音到说话切换,并且有自定义静态视频
+                if current_speaking and not last_speaking and self.custom_index.get(1) is not None and not self.motion_settings.get(expr):
                     index = 0
                 t = time.perf_counter()
 
@@ -412,7 +445,7 @@ class BaseAvatar:
                     count = 0
                     counttime = 0
                 for i, res_frame in enumerate(pred):
-                    self.res_frame_queue.put((res_frame, audio_frames[i*2:i*2+2], (expr, mirror_index(length, index))))
+                    self.res_frame_queue.put((res_frame, audio_frames[i*2:i*2+2], (expr, self.get_frame_index(expr, index))))
                     index = index + 1
                     
             if current_speaking != last_speaking:
@@ -444,19 +477,25 @@ class BaseAvatar:
             
             # 检测状态变化与表情切换过渡
             current_speaking = not (audio_frames[0].type!=0 and audio_frames[1].type!=0)
-            if expr != _render_expr and _last_out is not None:
+            continuous_motion = bool(self.motion_settings.get(expr, {}).get("shared_rest_pose"))
+            if continuous_motion:
+                # The actual clip carries the arm rise/return and head motion.
+                # Never slide the lower image or dissolve two different poses.
+                _fade_from = None
+            elif expr != _render_expr and _last_out is not None:
                 _fade_from = _last_out.copy()
                 _fade_start = time.time()
-                _fade_dur = 0.28
-                _render_expr = expr
+                _fade_dur = 0.22
             elif current_speaking != _last_speaking and _last_out is not None:
                 _fade_from = _last_out.copy()
                 _fade_start = time.time()
-                _fade_dur = 0.10
+                _fade_dur = 0.12
                 logger.info(f"状态切换：{'说话' if _last_speaking else '静音'} → {'说话' if current_speaking else '静音'}")
             _last_speaking = current_speaking
+            _render_expr = expr
 
-            if audio_frames[0].type!=0 and audio_frames[1].type!=0: #全为静音数据，只需要取fullimg
+            self.speaking = current_speaking
+            if not current_speaking and res_frame is None:
                 self.speaking = False
                 audiotype = audio_frames[0].type
                 if self.custom_index.get(audiotype) is not None: #有自定义视频
@@ -468,7 +507,6 @@ class BaseAvatar:
                     target_frame = frame_list[idx % len(frame_list)]
                 combine_frame = target_frame
             else:
-                self.speaking = True
                 try:
                     try:
                         current_frame = self.paste_back_frame(res_frame, idx, expr=expr)

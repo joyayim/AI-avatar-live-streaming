@@ -66,7 +66,10 @@ ACTIONS = [
     (("伸懒腰",), "伸一个懒腰"),
     (("比耶", "剪刀手"), "对着镜头比一个耶"),
     (("飞吻",), "对镜头挥挥手说再见"),
-    (("做个动作", "来个动作", "整个活"), None),
+    (("做个动作", "来个动作", "整个活", "动一下"), None),
+    (("撩头发", "别头发", "撩一下头发", "整理头发"), "把耳边的头发轻轻撩到耳后"),
+    (("凑近", "看弹幕", "凑近屏幕", "看看弹幕"), "身体凑近屏幕认真看弹幕"),
+    (("打手势", "比划", "手势"), "自然地抬手边比划边聊"),
 ]
 FOOD = ("饼干 薯片 烤鸭 鸭 鸡 面 包子 馒头 饺子 糖 蛋糕 甜点 水果 西瓜 苹果 香蕉 葡萄 草莓 橘子 串 烧烤 火锅 披萨 汉堡 "
         "冰淇淋 雪糕 巧克力 零食 饭 肉 虾 蟹 鱼 粽子 月饼 辣条 薯条 寿司 三明治").split()
@@ -268,25 +271,43 @@ def _classify_one(user: str, text: str, gift: float = 0.0) -> Command:
     return Command(user, raw, "chat", gift)
 
 
+_CALL_PREFIX_RE = re.compile(r"^(小汐|汐汐|汐宝|小雅|雅雅|主播|姐姐|妹妹|美女|宝(贝)?)[,，、!！?？\s~]*")
+_REQ_SHELL_RE = re.compile(r"^(能不能|可不可以|可以|麻烦你?|请你?|帮忙|给我|来个|来一个|做个|做一个|整一个|整个|想看你?|我想看)\s*")
+
+
+def normalize_action_text(text: str) -> str:
+    t = (text or "").strip().replace(" ", "")
+    for _ in range(3):
+        nt = _CALL_PREFIX_RE.sub("", t)
+        nt = _REQ_SHELL_RE.sub("", nt)
+        if nt == t:
+            break
+        t = nt
+    return t
+
+
 def infer_danmaku_expression(cmd: Command) -> tuple[str, float]:
     """Infer an interactive facial expression / gesture and hold duration from a danmaku Command."""
-    t = f"{cmd.text or ''} {cmd.item or ''} {cmd.action_text or ''}".strip()
+    raw_t = f"{cmd.text or ''} {cmd.item or ''} {cmd.action_text or ''}".strip()
+    t = normalize_action_text(cmd.text or "") + " " + raw_t
     if cmd.gift > 0 or cmd.kind == "gift_thanks":
         if cmd.gift >= 5 or any(w in t for w in ("心", "花", "爱", "喜欢", "抱", "吻")):
             return "heart", 5.0
         return "shy", 4.8
     if cmd.asset and cmd.asset.get("expression"):
         return str(cmd.asset["expression"]), float(cmd.asset.get("duration") or 4.5)
-    if any(w in t for w in ("比心", "比个心", "爱心", "爱你", "喜欢你", "么么", "贴贴")):
+    if any(w in t for w in ("比心", "比个心", "爱心", "爱你", "喜欢你", "么么", "贴贴", "抱抱")):
         return "heart", 4.6
     if any(w in t for w in ("挥手", "打招呼", "招手", "哈喽", "你好", "嗨", "早安", "晚上好", "下午好", "来了", "拜拜", "再见", "晚安")):
         return "wave", 4.5
-    if any(w in t for w in ("眨眼", "眨个眼", "wink", "WINK", "比耶", "剪刀手", "卖萌", "俏皮", "飞吻", "整个活", "做个动作", "来个动作")):
+    if any(w in t for w in ("眨眼", "眨个眼", "wink", "WINK", "比耶", "剪刀手", "卖萌", "俏皮", "飞吻", "整个活", "做个动作", "来个动作", "动一下")):
         return "wink", 4.3
-    if any(w in t for w in ("害羞", "好看", "漂亮", "美女", "可爱", "真美", "声音好听", "声音挺好听", "温柔", "女神", "心动", "真好看")):
+    if any(w in t for w in ("撩头发", "别头发", "撩一下头发", "整理头发", "害羞", "好看", "漂亮", "美女", "可爱", "真美", "声音好听", "声音挺好听", "温柔", "女神", "心动", "真好看")):
         return "shy", 5.0
+    if any(w in t for w in ("打手势", "比划", "手势")):
+        return "talk", 4.8
+    if any(w in t for w in ("凑近", "看弹幕", "看看弹幕", "思考", "想一想", "好奇", "歪头", "歪头杀", "托腮", "?", "？", "吗", "啥", "什么", "怎么", "为啥", "为什么", "哪", "多少", "几")):
+        return "curious", 4.8
     if any(w in t for w in ("笑", "哈哈", "嘿嘿", "笑死", "开心", "好玩", "厉害", "牛", "666", "赞", "加油", "鼓掌", "拍手", "跳舞")):
         return "happy", 4.8
-    if any(w in t for w in ("思考", "想一想", "好奇", "歪头", "托腮", "?", "？", "吗", "啥", "什么", "怎么", "为啥", "为什么", "哪", "多少", "几")):
-        return "curious", 4.8
-    return "happy", 4.2
+    return "talk", 4.5

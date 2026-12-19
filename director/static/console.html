@@ -308,6 +308,12 @@ SAMPLES.forEach(([txt, gift]) => {
   b.onclick = () => sendDanmaku(txt, gift);
   $("samples").append(b);
 });
+const simEnterBtn = document.createElement("button");
+simEnterBtn.type = "button";
+simEnterBtn.className = "subtle";
+simEnterBtn.textContent = "模拟观众进房";
+simEnterBtn.onclick = () => api("/api/danmaku", { kind: "enter", user: $("dmUser").value || "小橘", source: "console" }).catch((e) => showNotice(e.message));
+$("samples").append(simEnterBtn);
 
 async function sendDanmaku(textOverride, giftOverride) {
   const text = (textOverride ?? $("dmText").value).trim();
@@ -517,8 +523,8 @@ function renderState(s) {
 
   const eb = $("expressionBar");
   const EXPR_BTNS = [
-    ["neutral", "自然待机"], ["happy", "开心笑"], ["shy", "害羞"],
-    ["curious", "歪头好奇"], ["wave", "热情招呼"], ["heart", "宠粉甜笑"], ["wink", "俏皮眨眼😉"]
+    ["neutral", "自然待机"], ["talk", "说话手势"], ["happy", "开心笑"], ["shy", "害羞撩发"],
+    ["curious", "凑近看弹幕"], ["wave", "挥手招呼👋"], ["heart", "抚胸甜笑❤️"], ["wink", "俏皮眨眼😉"]
   ];
   const curExpr = s.expression || "neutral";
   eb.innerHTML = `<span class="note" style="margin:4px 4px 0 0">表情互动（当前：<b>${curExpr}</b>）：</span>`;

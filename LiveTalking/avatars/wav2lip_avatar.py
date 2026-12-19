@@ -27,6 +27,7 @@ import time
 import cv2
 import glob
 import pickle
+import json
 
 import queue
 from queue import Queue
@@ -76,11 +77,15 @@ def _read_bank(avatar_dir):
     with open(coords_path, 'rb') as f:
         coord_list_cycle = pickle.load(f)
     input_img_list = glob.glob(os.path.join(full_imgs_path, '*.[jpJP][pnPN]*[gG]'))
-    input_img_list = sorted(input_img_list, key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
+    input_img_list = sorted((x for x in input_img_list if os.path.splitext(os.path.basename(x))[0].isdigit()), key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
     frame_list_cycle = read_imgs(input_img_list)
     input_face_list = glob.glob(os.path.join(face_imgs_path, '*.[jpJP][pnPN]*[gG]'))
-    input_face_list = sorted(input_face_list, key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
+    input_face_list = sorted((x for x in input_face_list if os.path.splitext(os.path.basename(x))[0].isdigit()), key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
     face_list_cycle = read_imgs(input_face_list)
+    if not frame_list_cycle or len(frame_list_cycle) != len(face_list_cycle) or len(frame_list_cycle) != len(coord_list_cycle):
+        raise ValueError(f"Incomplete avatar bank: {avatar_dir}")
+    if any(frame is None for frame in frame_list_cycle + face_list_cycle):
+        raise ValueError(f"Unreadable avatar frame: {avatar_dir}")
     return frame_list_cycle, face_list_cycle, coord_list_cycle
 
 
@@ -88,6 +93,7 @@ def load_avatar(avatar_id):
     avatar_path = f"./data/avatars/{avatar_id}"
     frame_list_cycle, face_list_cycle, coord_list_cycle = _read_bank(avatar_path)
     expressions = {"neutral": (frame_list_cycle, face_list_cycle, coord_list_cycle)}
+    bank_paths = {"neutral": avatar_path}
     expr_root = os.path.join(avatar_path, "expressions")
     if os.path.isdir(expr_root):
         for name in sorted(os.listdir(expr_root)):
@@ -99,8 +105,15 @@ def load_avatar(avatar_id):
                 and os.path.isdir(os.path.join(sub, "face_imgs"))
             ):
                 expressions[name] = _read_bank(sub)
+                bank_paths[name] = sub
                 logger.info(f"Loaded expression bank '{name}' ({len(expressions[name][0])} frames) for {avatar_id}")
-    return frame_list_cycle, face_list_cycle, coord_list_cycle, expressions
+    motion_settings = {}
+    for name in expressions:
+        manifest = os.path.join(bank_paths[name], "motion.json")
+        if os.path.isfile(manifest):
+            with open(manifest, encoding="utf-8") as f:
+                motion_settings[name] = json.load(f)
+    return frame_list_cycle, face_list_cycle, coord_list_cycle, expressions, motion_settings
 
 @torch.no_grad()
 def warm_up(batch_size,model,modelres):
@@ -125,6 +138,8 @@ class LipReal(BaseAvatar):
 
         if isinstance(avatar, (tuple, list)) and len(avatar) >= 4:
             self.frame_list_cycle, self.face_list_cycle, self.coord_list_cycle, self.expression_banks = avatar[:4]
+            if len(avatar) >= 5:
+                self.motion_settings = avatar[4]
         else:
             self.frame_list_cycle, self.face_list_cycle, self.coord_list_cycle = avatar[:3]
             self.expression_banks = {"neutral": (self.frame_list_cycle, self.face_list_cycle, self.coord_list_cycle)}
@@ -154,10 +169,9 @@ class LipReal(BaseAvatar):
         # 这里的 index 是针对当前 expression bank 的索引
         # 返回一个 batch 的推理结果，batch 大小由 self.batch_size 决定
         _, face_list, _ = self.get_expression_bank(expr)
-        length = len(face_list)
         img_batch = []
         for i in range(self.batch_size):
-            idx = mirror_index(length, index + i)
+            idx = self.get_frame_index(expr, index + i)
             face = face_list[idx]
             img_batch.append(face)
         img_batch, audiofeat_batch = np.asarray(img_batch), np.asarray(audiofeat_batch)

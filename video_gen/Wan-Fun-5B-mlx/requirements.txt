@@ -1,0 +1,11 @@
+mlx==0.31.2
+mlx-video @ git+https://github.com/james-see/mlx-video-with-audio.git@9872c113cef5b550a0a58f1e4a19b24b91a84954
+huggingface_hub
+transformers
+sentencepiece
+ftfy
+torch
+imageio[ffmpeg]
+pillow
+numpy
+tqdm

@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import re
 import time
 from collections import deque
 from pathlib import Path
@@ -41,6 +42,18 @@ IDLE_TOPICS = [
 ]
 OUTFIT_TOPIC = "随口提一句可以点播换件衣服看看"
 RENDER_LATENCY = 0.4   # audio posted -> heard on stream (LiveTalking buffering)
+IDLE_EXPRESSIONS = ["curious", "shy", "happy"]
+_AUTO_NICK_RE = re.compile(r"^[a-zA-Z0-9_]{7,}$")
+
+
+def friendly_nick(user: str) -> str:
+    """Suppress unreadable auto-generated ASCII handles like 'aiebdhsidwje' when speaking aloud."""
+    u = (user or "").strip()
+    if not u or u in {"观众", "朋友"}:
+        return ""
+    if _AUTO_NICK_RE.match(u):
+        return ""
+    return u
 
 
 def pick_idle_topic(topics: list[str], used: set[str], last: str = "") -> str:
@@ -88,6 +101,11 @@ class LiveRoom:
         self.expression = "neutral"
         self.expression_until = 0.0
         self.last_expr_at = 0.0
+        self._last_idle_expr = ""
+        self._was_speaking_expr = False
+        self.last_enter_welcome_at = 0.0
+        self.last_follow_thanks_at = 0.0
+        self.recent_entrants: deque = deque(maxlen=20)
         self.lt_alive = False
         self.next_due: float | None = None
         self.swapping: dict | None = None
@@ -150,7 +168,7 @@ class LiveRoom:
             "speaking": now < self.speaking_until,
             "speaking_left": max(0.0, self.speaking_until - now),
             "expression": self.active_expression(),
-            "expressions": ["neutral", "happy", "shy", "curious", "wave", "heart", "wink"],
+            "expressions": ["neutral", "talk", "happy", "shy", "curious", "wave", "heart", "wink"],
             "outfit": self.outfit,
             "wardrobe": list((self.cfg.get("wardrobe") or {}).keys()),
             "actions": [a.get("label") or a["keywords"][0] for a in self.cfg.get("actions") or []],
@@ -207,7 +225,7 @@ class LiveRoom:
 
     async def trigger_expression(self, expr: str, duration: float = 4.5, reason: str = "") -> str:
         norm = (expr or "neutral").strip().lower()
-        if norm not in {"neutral", "happy", "shy", "curious", "wave", "heart", "wink"}:
+        if norm not in {"neutral", "talk", "happy", "shy", "curious", "wave", "heart", "wink"}:
             norm = "neutral"
         now = time.time()
         self.expression = norm
@@ -256,6 +274,10 @@ class LiveRoom:
 
     # ---------- danmaku ----------
     async def _on_bili_event(self, ev: dict) -> None:
+        kind = str(ev.get("kind") or "").strip().lower()
+        if kind in ("enter", "like", "follow"):
+            await self.ingest_social(kind, str(ev.get("user") or "观众"), str(ev.get("source") or "bilibili"))
+            return
         await self.ingest(
             ev.get("user") or "观众",
             ev.get("text") or "",
@@ -263,6 +285,50 @@ class LiveRoom:
             ev.get("source") or "bilibili",
             str(ev.get("gift_item") or ""),
         )
+
+    async def ingest_social(self, kind: str, user: str, source: str = "bilibili") -> dict:
+        """Handle live social events (enter/like/follow) like a real streamer."""
+        user = (user or "观众").strip()[:20]
+        kind = (kind or "").strip().lower()
+        now = time.time()
+        spoken_name = friendly_nick(user)
+        if kind == "like":
+            if self.active_expression() == "neutral":
+                expr = random.choice(["happy", "wink"])
+                await self.trigger_expression(expr, duration=3.2, reason="观众点赞")
+            self.broadcast("danmaku", {"user": user, "text": "点了赞", "gift": 0})
+            return {"accepted": True, "kind": "like"}
+        if kind == "follow":
+            self.feed.appendleft({"t": now, "user": user, "text": "关注了主播", "gift": 0})
+            self.broadcast("danmaku", {"user": user, "text": "关注了主播", "gift": 0})
+            if self.live and now - self.last_follow_thanks_at >= 15.0:
+                self.last_follow_thanks_at = now
+                who = f"「{spoken_name}」" if spoken_name else "刚关注的朋友"
+                await self.trigger_expression("heart", duration=4.8, reason="观众关注")
+                self._run_speech(self._speak_llm(
+                    f"【关注】{who}刚刚点了关注，开心比个心并简短真诚谢一句，别念乱码ID也别催礼物。",
+                    record=False, label="感谢关注", fixed_expression="heart",
+                ))
+            return {"accepted": True, "kind": "follow"}
+        if kind == "enter":
+            self.recent_entrants.appendleft({"t": now, "user": user})
+            self.broadcast("danmaku", {"user": user, "text": "进入直播间", "gift": 0})
+            if (
+                self.live
+                and now >= self.speaking_until + 1.0
+                and not self.queue.waiting()
+                and now - self.last_enter_welcome_at >= 22.0
+            ):
+                self.last_enter_welcome_at = now
+                who = f"「{spoken_name}」" if spoken_name else "刚进来的朋友"
+                await self.trigger_expression("wave", duration=4.8, reason="欢迎进房")
+                self._run_speech(self._speak_llm(
+                    f"【进房】{who}刚进直播间，你正抬手挥手打招呼，像熟人一样随意欢迎一句并顺带问候一句，简短自然。",
+                    record=False, label="欢迎进房", fixed_expression="wave",
+                ))
+                return {"accepted": True, "kind": "enter", "greeted": True}
+            return {"accepted": True, "kind": "enter", "greeted": False}
+        return {"accepted": False, "kind": kind}
 
     async def connect_bilibili(self, room_id: int) -> dict:
         rid = int(room_id or 0)
@@ -455,7 +521,13 @@ class LiveRoom:
                         cmd = self.queue.pick()
                         if not cmd:
                             continue
-                    await self._execute(cmd)
+                    batch_extra: list[Command] = []
+                    if cmd.kind == "chat" and cmd.gift <= 0:
+                        batch_extra = self._pop_chat_batch(max_extra=3)
+                    if batch_extra:
+                        await self._execute(cmd, batch_extra=batch_extra)
+                    else:
+                        await self._execute(cmd)
                     continue
                 await self._maybe_idle()
                 await self._maybe_idle_expression()
@@ -505,18 +577,48 @@ class LiveRoom:
             await self._speak_and_wait(self._speak_llm(
                 f"现在直播间没人说话，你就随口聊一句：{topic}。像平时自己唠嗑那样说一两句，别背台词。", record=False, label="暖场"))
 
-    async def _maybe_idle_expression(self) -> None:
-        """Keep the quiet stream alive with occasional gentle attentive looks/smiles."""
-        now = time.time()
-        if now < self.speaking_until + 1.0:
-            return
-        if now - max(self.last_expr_at, self.started_at) < 22.0:
-            return
-        expr = random.choice(["curious", "happy"])
-        await self.trigger_expression(expr, duration=3.2, reason="自然微表情")
+    def _pop_chat_batch(self, max_extra: int = 3) -> list[Command]:
+        """Drain up to max_extra waiting non-gift chat commands for natural public-screen replies."""
+        picked: list[Command] = []
+        keep: list[Command] = []
+        waiting = list(self.queue.waiting())
+        for c in waiting:
+            if len(picked) < max_extra and c.kind == "chat" and c.gift <= 0:
+                picked.append(c)
+            else:
+                keep.append(c)
+        if picked:
+            self.queue.items = deque(keep)
+        return picked
 
-    async def _execute(self, cmd: Command) -> None:
+    async def _maybe_idle_expression(self) -> None:
+        """Everyday streamer idle choreography (gary-ai-live-avatar IDLE_MOTION):
+        occasional post-speech hair-tuck/screen-check + small actions with breathing room."""
+        now = time.time()
+        speaking_now = now < self.speaking_until + 0.6
+        if speaking_now:
+            self._was_speaking_expr = True
+            return
+        if self._was_speaking_expr and now >= self.speaking_until + 1.0:
+            self._was_speaking_expr = False
+            if random.random() < 0.50:
+                expr = random.choice(["shy", "curious"])
+                self._last_idle_expr = expr
+                await self.trigger_expression(expr, duration=3.3, reason="说完自然小动作")
+                return
+        if now - max(self.last_expr_at, self.started_at) < 16.0:
+            return
+        choices = [e for e in IDLE_EXPRESSIONS if e != self._last_idle_expr] or list(IDLE_EXPRESSIONS)
+        expr = random.choice(choices)
+        self._last_idle_expr = expr
+        dur = round(random.uniform(3.2, 3.8), 1)
+        await self.trigger_expression(expr, duration=dur, reason="待机日常小动作")
+
+    async def _execute(self, cmd: Command, batch_extra: list[Command] | None = None) -> None:
+        batch_extra = batch_extra or []
         cmd.status, cmd.executed_at = "executing", time.time()
+        for ex in batch_extra:
+            ex.status, ex.executed_at = "executing", time.time()
         self.current, self.last_exec_at = cmd, time.time()
         self.broadcast("state")
         self.broadcast("command", cmd.public())
@@ -524,7 +626,21 @@ class LiveRoom:
             expr, expr_dur = infer_danmaku_expression(cmd)
             await self.trigger_expression(expr, expr_dur, reason=cmd.text or cmd.kind)
             if cmd.kind == "chat":
-                await self._speak_and_wait(self._speak_llm(f"【弹幕】{cmd.user}：{cmd.text}", label="聊天"))
+                if batch_extra:
+                    all_cmds = [cmd, *batch_extra]
+                    lines = []
+                    for c in all_cmds:
+                        nm = friendly_nick(c.user) or "观众"
+                        lines.append(f"- {nm}：{c.text}")
+                    prompt = (
+                        "【直播间公屏弹幕】刚才大家连着发了：\n"
+                        + "\n".join(lines)
+                        + "\n自然挑最有意思的一两条顺嘴接话，一两句说完，别像点名一样逐条念。"
+                    )
+                    await self._speak_and_wait(self._speak_llm(prompt, label="公屏聊天"))
+                else:
+                    nm = friendly_nick(cmd.user) or "观众"
+                    await self._speak_and_wait(self._speak_llm(f"【弹幕】{nm}：{cmd.text}", label="聊天"))
             elif cmd.kind == "action":
                 asset = cmd.asset or {}
                 if asset.get("audiotype") is not None and self.target_sid() and not self.vidu:
@@ -554,6 +670,10 @@ class LiveRoom:
             cmd.status, cmd.note = "failed", f"执行失败：{e}"[:160]
             self.log("error", f"#{cmd.id} 执行失败：{e}")
         self.history.appendleft(cmd)
+        for ex in batch_extra:
+            if ex.status == "executing":
+                ex.status = "done"
+            self.history.appendleft(ex)
         self.current = None
         self.broadcast("state")
 
@@ -621,7 +741,7 @@ class LiveRoom:
             loop.create_task(self.trigger_expression(expr, duration=5.0, reason=f"LLM:{label}"))
 
         async def gen():
-            ss = SentenceStream(soft_min=10, hard_max=40, on_emotion=on_emotion)
+            ss = SentenceStream(soft_min=18, hard_max=48, on_emotion=on_emotion)
             async for delta in self.llm.stream(self.system_prompt(), prompt, record=record):
                 for s in ss.feed(delta):
                     yield s
@@ -653,7 +773,7 @@ class LiveRoom:
                     break
                 # merge short follow-up sentences into one synthesis unit (xiaoya merge_for_tts)
                 if not first:
-                    while len(s) < 24 and not q.empty():
+                    while len(s) < 28 and not q.empty():
                         nxt = q.get_nowait()
                         if nxt is None:
                             await q.put(None)

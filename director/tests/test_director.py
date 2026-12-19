@@ -22,7 +22,7 @@ from live.bilibili import OP_SEND_SMS_REPLY, pack_packet, parse_bili_command, un
 from live.llm import SentenceStream, clean_for_speech, extract_emotion_tag  # noqa: E402
 from live.moderation import Moderator  # noqa: E402
 from live.queue import CommandQueue  # noqa: E402
-from live.room import LiveRoom  # noqa: E402
+from live.room import LiveRoom, friendly_nick  # noqa: E402
 from live.router import Command, classify, infer_danmaku_expression  # noqa: E402
 from live.vidu import ViduComponent, wav_to_pcm_frames  # noqa: E402
 
@@ -241,6 +241,30 @@ class TestLogic(unittest.TestCase):
         self.assertEqual(infer_danmaku_expression(classify("u", "眨个眼wink", 0))[0], "wink")
         self.assertEqual(infer_danmaku_expression(classify("u", "晚饭吃啥呀？", 0))[0], "curious")
         self.assertEqual(infer_danmaku_expression(classify("u", "哈哈笑死我了", 0))[0], "happy")
+        self.assertEqual(infer_danmaku_expression(classify("u", "小汐能不能撩一下头发", 0))[0], "shy")
+        self.assertEqual(infer_danmaku_expression(classify("u", "打手势聊聊", 0))[0], "talk")
+        self.assertEqual(friendly_nick("aiebdhsidwje"), "")
+        self.assertEqual(friendly_nick("bili_12345678"), "")
+        self.assertEqual(friendly_nick("小橘"), "小橘")
+
+    def test_bilibili_social_events_and_chat_batch(self):
+        enter = parse_bili_command({"cmd": "INTERACT_WORD", "data": {"uname": "小橘", "msg_type": 1}})
+        follow = parse_bili_command({"cmd": "INTERACT_WORD", "data": {"uname": "阿明", "msg_type": 2}})
+        like = parse_bili_command({"cmd": "LIKE_INFO_V3_CLICK", "data": {"uname": "团子"}})
+        self.assertEqual((enter["kind"], enter["user"]), ("enter", "小橘"))
+        self.assertEqual((follow["kind"], follow["user"]), ("follow", "阿明"))
+        self.assertEqual((like["kind"], like["user"]), ("like", "团子"))
+
+        cfg = copy.deepcopy(srv.DEFAULTS)
+        room = LiveRoom(ROOT, cfg, DummyHttp(), lambda: None)
+        room.queue.push(classify("u1", "第一条", 0))
+        room.queue.push(classify("u2", "第二条", 0))
+        room.queue.push(classify("u3", "第三条", 0))
+        room.queue.push(classify("u4", "", 10))
+        head = room.queue.pick()
+        extra = room._pop_chat_batch(max_extra=3)
+        self.assertEqual(head.kind, "gift_thanks")
+        self.assertEqual(len(extra), 3)
 
 
 class TestDirectorHTTP(AioHTTPTestCase):
@@ -272,9 +296,9 @@ class TestDirectorHTTP(AioHTTPTestCase):
         self.assertIn("AI 实时生成画面", stage_html)
         self.assertIn('html:not([data-sub="1"]) #subtitle', stage_html)
 
-        r = await self.client.request("POST", "/api/expression", json={"expression": "wave", "duration": 3.0})
+        r = await self.client.request("POST", "/api/expression", json={"expression": "talk", "duration": 3.0})
         self.assertEqual(r.status, 200)
-        self.assertEqual((await r.json())["expression"], "wave")
+        self.assertEqual((await r.json())["expression"], "talk")
 
         r = await self.client.request("GET", "/api/state")
         self.assertEqual(r.status, 200)

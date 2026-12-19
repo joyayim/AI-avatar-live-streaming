@@ -72,6 +72,16 @@
       ]
     },
     {
+      "label": "说话手势",
+      "expression": "talk",
+      "duration": 4.8,
+      "keywords": [
+        "打手势",
+        "比划",
+        "手势"
+      ]
+    },
+    {
       "label": "开心笑",
       "expression": "happy",
       "duration": 4.8,
@@ -88,7 +98,10 @@
       "duration": 5.0,
       "keywords": [
         "害羞",
-        "脸红"
+        "脸红",
+        "撩头发",
+        "别头发",
+        "撩一下头发"
       ]
     },
     {

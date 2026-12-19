@@ -228,8 +228,12 @@ def build_app(cfg: dict) -> web.Application:
 
     async def danmaku(req):
         b = await body_of(req)
-        if b.get("kind") in ("enter", "like", "follow", "member", "social", "room_stats"):
-            return ok({"accepted": False, "ignored": b.get("kind")})
+        kind = str(b.get("kind") or "").strip().lower()
+        if kind in ("enter", "like", "follow"):
+            user, _text, _gift, source = parse_danmaku(b)
+            return ok(await R(req).ingest_social(kind, user, source))
+        if kind in ("member", "social", "room_stats"):
+            return ok({"accepted": False, "ignored": kind})
         user, text, gift, source = parse_danmaku(b)
         gift_item = str(b.get("gift_item") or "").strip()
         if not text and gift <= 0:

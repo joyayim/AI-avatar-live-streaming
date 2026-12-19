@@ -33,6 +33,7 @@ EMOTION_TAG_MAP = {
     "挥手": "wave", "打招呼": "wave", "招呼": "wave", "wave": "wave",
     "比心": "heart", "爱心": "heart", "感谢": "heart", "heart": "heart",
     "眨眼": "wink", "俏皮": "wink", "wink": "wink", "比耶": "wink",
+    "手势": "talk", "比划": "talk", "聊天": "talk", "talk": "talk",
     "自然": "neutral", "平静": "neutral", "neutral": "neutral",
 }
 _EMOTION_KEYS = "|".join(sorted((re.escape(k) for k in EMOTION_TAG_MAP), key=len, reverse=True))

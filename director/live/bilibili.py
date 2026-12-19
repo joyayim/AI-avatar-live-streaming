@@ -132,6 +132,21 @@ def parse_bili_command(obj: dict) -> dict | None:
             price = 30.0
         return {"user": uname, "text": msg, "gift": max(1.0, price), "gift_item": "醒目留言", "source": "bilibili"}
 
+    if cmd == "INTERACT_WORD":
+        d = obj.get("data") or {}
+        uname = str(d.get("uname") or "").strip() or "观众"
+        msg_type = int(d.get("msg_type") or 0)
+        if msg_type == 1:
+            return {"kind": "enter", "user": uname, "source": "bilibili"}
+        if msg_type == 2:
+            return {"kind": "follow", "user": uname, "source": "bilibili"}
+        return None
+
+    if cmd == "LIKE_INFO_V3_CLICK":
+        d = obj.get("data") or {}
+        uname = str(d.get("uname") or "").strip() or "观众"
+        return {"kind": "like", "user": uname, "source": "bilibili"}
+
     return None
 
 

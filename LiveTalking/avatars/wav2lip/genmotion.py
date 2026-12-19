@@ -10,6 +10,7 @@ import argparse
 import re
 import sys
 import tempfile
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,6 +36,11 @@ def main() -> int:
     )
     parser.add_argument("--img-size", type=int, default=256)
     parser.add_argument("--face-det-batch-size", type=int, default=4)
+    parser.add_argument("--fps", type=int, default=25, help="匹配舞台输出帧率（默认 25）")
+    parser.add_argument("--playback", choices=("forward", "once", "mirror"), default="forward",
+                        help="连续动作默认正向播放；once 播放一次后保持最后一帧")
+    parser.add_argument("--shared-rest-pose", action="store_true",
+                        help="素材首尾与待机姿势相同；切换前先完成手势")
     parser.add_argument(
         "--replace", action="store_true",
         help="动作库已存在时，在新素材校验成功后替换它",
@@ -54,6 +60,8 @@ def main() -> int:
         parser.error(f"找不到动作视频：{video}")
     if args.img_size < 96 or args.img_size > 512:
         parser.error("img-size 应在 96 到 512 之间；本项目 256 权重建议使用 256")
+    if not 1 <= args.fps <= 60:
+        parser.error("fps 应在 1 到 60 之间")
 
     avatar_dir = ROOT / "data" / "avatars" / args.avatar_id
     for required in ("coords.pkl", "full_imgs", "face_imgs"):
@@ -67,8 +75,37 @@ def main() -> int:
 
     expressions_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f".{args.action}-import-", dir=expressions_dir) as staging:
+        # Normalize time before extracting frames; video2imgs otherwise ignores
+        # the source frame rate and makes 30/60 fps gestures run in slow motion.
+        import av
+        import cv2
+
+        normalized = Path(staging) / "normalized.mp4"
+        with av.open(str(video)) as source:
+            stream = source.streams.video[0]
+            if not stream.average_rate:
+                parser.error("无法读取视频帧率")
+            source_fps = float(stream.average_rate)
+            writer = None
+            source_index = 0
+            output_index = 0
+            try:
+                for decoded in source.decode(stream):
+                    image = decoded.to_ndarray(format="bgr24")
+                    if writer is None:
+                        height, width = image.shape[:2]
+                        writer = cv2.VideoWriter(str(normalized), cv2.VideoWriter_fourcc(*"mp4v"), args.fps, (width, height))
+                        if not writer.isOpened():
+                            raise RuntimeError("无法创建帧率归一化视频")
+                    while output_index / args.fps < (source_index + 1) / source_fps:
+                        writer.write(image)
+                        output_index += 1
+                    source_index += 1
+            finally:
+                if writer is not None:
+                    writer.release()
         generate_avatar(
-            video_path=str(video),
+            video_path=str(normalized),
             avatar_id=args.action,
             save_path=staging,
             img_size=args.img_size,
@@ -79,6 +116,12 @@ def main() -> int:
         frame_count = len(list((staged / "full_imgs").glob("*.png")))
         if frame_count < 2 or not (staged / "coords.pkl").is_file():
             parser.error(f"动作库生成不完整，请检查视频与人脸检测结果：{staged}")
+        (staged / "motion.json").write_text(json.dumps({
+            "version": 1, "source_kind": "video", "fps": args.fps,
+            "frames": frame_count, "playback": args.playback,
+            "complete_before_switch": args.shared_rest_pose,
+            "shared_rest_pose": args.shared_rest_pose,
+        }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
         backup = Path(staging) / "previous"
         if destination.exists():
