@@ -217,6 +217,19 @@ class TestLogic(unittest.TestCase):
         warnings = [item for item in room.logs if "没有「wave」动作帧库" in item["msg"]]
         self.assertEqual(len(warnings), 1)
 
+    def test_stale_livetalking_stage_sessions_are_ignored(self):
+        import asyncio
+
+        room = LiveRoom(ROOT, copy.deepcopy(srv.DEFAULTS), DummyHttp(), lambda: None)
+        room.register_stage("old-preview", "closed-session", "preview", "real_room_video_v1")
+        room.register_stage("current-preview", "live-session", "preview", "real_room_avatar1")
+
+        async def sessions():
+            return [{"sessionid": "live-session"}]
+
+        room.lt.sessions = sessions
+        self.assertEqual(asyncio.run(room.active_live_talking_sessions()), ["live-session"])
+
     def test_emotion_tag_extraction_and_danmaku_expressions(self):
         emotions = []
         ss = SentenceStream(soft_min=6, hard_max=30, on_emotion=emotions.append)
@@ -246,6 +259,53 @@ class TestLogic(unittest.TestCase):
         self.assertEqual(friendly_nick("aiebdhsidwje"), "")
         self.assertEqual(friendly_nick("bili_12345678"), "")
         self.assertEqual(friendly_nick("小橘"), "小橘")
+
+    def test_gift_with_explicit_action_keeps_the_requested_gesture(self):
+        cfg = copy.deepcopy(srv.DEFAULTS)
+        cfg["actions"] = [{"label": "眨眼", "expression": "wink", "duration": 4.3,
+                           "keywords": ["眨个眼"]}]
+        room = LiveRoom(ROOT, cfg, DummyHttp(), lambda: None)
+        cmd = classify("小橘", "请眨个眼", 10)
+        room._localize(cmd)
+        self.assertEqual(cmd.kind, "action")
+        self.assertEqual(infer_danmaku_expression(cmd)[0], "wink")
+
+    def test_explicit_action_is_not_replaced_by_llm_emotion(self):
+        import asyncio
+
+        class EmotionalLLM:
+            def configured(self):
+                return True
+
+            async def stream(self, *args, **kwargs):
+                yield "[开心]好呀，这就给你做。"
+
+        async def exercise(fixed):
+            room = LiveRoom(ROOT, copy.deepcopy(srv.DEFAULTS), DummyHttp(), lambda: None)
+            room.llm = EmotionalLLM()
+            triggered = []
+            spoken = []
+
+            async def trigger(expr, **kwargs):
+                triggered.append(expr)
+
+            async def consume(sentences, *args, **kwargs):
+                async for sentence in sentences:
+                    spoken.append(sentence)
+
+            room.trigger_expression = trigger
+            room._speak_sentences = consume
+            await room._speak_llm("请害羞地笑一下", fixed_expression=fixed)
+            await asyncio.sleep(0)
+            return triggered, "".join(spoken)
+
+        for expr in ("talk", "happy", "shy", "curious", "wave", "heart", "wink"):
+            with self.subTest(expression=expr):
+                triggered, spoken = asyncio.run(exercise(expr))
+                self.assertEqual(triggered, [])
+                self.assertIn("这就给你做", spoken)
+                self.assertNotIn("[开心]", spoken)
+        self.assertEqual(asyncio.run(exercise(None))[0], ["happy"])
 
     def test_bilibili_social_events_and_chat_batch(self):
         enter = parse_bili_command({"cmd": "INTERACT_WORD", "data": {"uname": "小橘", "msg_type": 1}})

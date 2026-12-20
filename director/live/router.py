@@ -290,12 +290,13 @@ def infer_danmaku_expression(cmd: Command) -> tuple[str, float]:
     """Infer an interactive facial expression / gesture and hold duration from a danmaku Command."""
     raw_t = f"{cmd.text or ''} {cmd.item or ''} {cmd.action_text or ''}".strip()
     t = normalize_action_text(cmd.text or "") + " " + raw_t
+    # A gift can prioritize a requested gesture without replacing it with a thank-you gesture.
+    if cmd.asset and cmd.asset.get("expression"):
+        return str(cmd.asset["expression"]), float(cmd.asset.get("duration") or 4.5)
     if cmd.gift > 0 or cmd.kind == "gift_thanks":
         if cmd.gift >= 5 or any(w in t for w in ("心", "花", "爱", "喜欢", "抱", "吻")):
             return "heart", 5.0
         return "shy", 4.8
-    if cmd.asset and cmd.asset.get("expression"):
-        return str(cmd.asset["expression"]), float(cmd.asset.get("duration") or 4.5)
     if any(w in t for w in ("比心", "比个心", "爱心", "爱你", "喜欢你", "么么", "贴贴", "抱抱")):
         return "heart", 4.6
     if any(w in t for w in ("挥手", "打招呼", "招手", "哈喽", "你好", "嗨", "早安", "晚上好", "下午好", "来了", "拜拜", "再见", "晚安")):

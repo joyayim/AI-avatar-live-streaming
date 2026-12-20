@@ -24,13 +24,13 @@ class LiveTalking:
         except Exception:  # noqa: BLE001
             return False
 
-    async def sessions(self) -> list[dict]:
+    async def sessions(self) -> list[dict] | None:
         try:
             async with self.http.get(self.base + "/api/admin/sessions", timeout=aiohttp.ClientTimeout(total=3)) as r:
                 data = await r.json(content_type=None)
                 return (data.get("data") or {}).get("sessions") or []
         except Exception:  # noqa: BLE001
-            return []
+            return None
 
     async def push_audio(self, sessionid: str, wav: bytes) -> None:
         form = aiohttp.FormData()

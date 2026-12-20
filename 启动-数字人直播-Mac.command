@@ -154,7 +154,7 @@ else
     echo "请按 README 准备示例形象，或生成自定义形象并设置 config.json 的 livetalking.avatar_id。"
     exit 1
   fi
-  echo "[1/3] 启动 LiveTalking（Wav2Lip，形象 $AVATAR_ID）…"
+  echo "[1/3] 启动 LiveTalking（Wav2Lip，形象 ${AVATAR_ID}）…"
   (
     cd "$ROOT/LiveTalking"
     exec "$LT_PY" app.py --transport webrtc --model wav2lip \

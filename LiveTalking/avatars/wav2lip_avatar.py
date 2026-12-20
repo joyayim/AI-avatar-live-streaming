@@ -153,13 +153,15 @@ class LipReal(BaseAvatar):
         mask = self._paste_mask_cache.get(key)
         if mask is None:
             m = np.zeros((h, w), dtype=np.float32)
-            # Keep upper face / eyes razor-sharp from 720p expression frame; feather lower mouth/chin region
-            y1 = int(h * 0.44)
+            # Preserve more of the source nose and cheeks; blend the lower mouth/chin region.
+            # The 256px Wav2Lip prediction is visibly softer than the 720p source when pasted over
+            # a wide area, so keep the feathered mask tight around the part that actually moves.
+            y1 = int(h * 0.60)
             y2 = max(y1 + 2, int(h * 0.96))
-            x1 = int(w * 0.08)
-            x2 = max(x1 + 2, int(w * 0.92))
+            x1 = int(w * 0.14)
+            x2 = max(x1 + 2, int(w * 0.86))
             m[y1:y2, x1:x2] = 1.0
-            k = max(15, (w // 7) | 1)
+            k = max(15, (w // 8) | 1)
             m = cv2.GaussianBlur(m, (k, k), 0)
             mask = m[..., None]
             self._paste_mask_cache[key] = mask

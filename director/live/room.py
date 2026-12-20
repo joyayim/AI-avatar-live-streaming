@@ -217,6 +217,17 @@ class LiveRoom:
         # OBS beats a preview tab; among equals the newest wins
         return max(self.stages.values(), key=lambda s: (s["role"] == "obs", s["joined"]))
 
+    async def active_live_talking_sessions(self) -> list[str]:
+        self.active_stage()  # prune stages whose pages stopped heartbeating
+        session_ids = list({st["sessionid"] for st in self.stages.values() if st.get("sessionid")})
+        if not session_ids or self.vidu:
+            return session_ids
+        sessions = await self.lt.sessions()
+        if sessions is None:
+            return session_ids  # Keep the current behavior if the admin endpoint is temporarily unavailable.
+        available = {str(item.get("sessionid") or "") for item in sessions}
+        return [session_id for session_id in session_ids if session_id in available]
+
     def active_expression(self) -> str:
         if self.expression != "neutral" and self.expression_until and time.time() >= self.expression_until:
             self.expression = "neutral"
@@ -231,8 +242,7 @@ class LiveRoom:
         self.expression = norm
         self.expression_until = (now + float(duration)) if (norm != "neutral" and duration > 0) else 0.0
         self.last_expr_at = now
-        self.active_stage()  # prune stale stages
-        sids = list({st["sessionid"] for st in self.stages.values() if st.get("sessionid")})
+        sids = await self.active_live_talking_sessions()
         if self.vidu and self.vidu.active:
             try:
                 await self.vidu.set_expression(norm)
@@ -736,7 +746,7 @@ class LiveRoom:
         def on_emotion(expr: str) -> None:
             if expr == "neutral":
                 return
-            if fixed_expression and fixed_expression in {"wave", "heart", "wink"}:
+            if fixed_expression:
                 return
             loop.create_task(self.trigger_expression(expr, duration=5.0, reason=f"LLM:{label}"))
 
@@ -782,8 +792,7 @@ class LiveRoom:
                 first = False
                 if gen != self._gen:
                     return
-                self.active_stage()
-                sids = list({st["sessionid"] for st in self.stages.values() if st.get("sessionid")})
+                sids = await self.active_live_talking_sessions()
                 spoken.append(s)
                 if not sids:
                     dur = max(1.0, len(s) * 0.23)

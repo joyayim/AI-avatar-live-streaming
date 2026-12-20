@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>小汐直播间 · H5 互动预览</title>
+<style>
+:root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; background:#111518; color:#f4f6f5; font-size:14px; }
+* { box-sizing:border-box; } body { margin:0; } button,input { font:inherit; } button,a,input { -webkit-tap-highlight-color:transparent; }
+button { cursor:pointer; border:1px solid #39443f; border-radius:10px; padding:10px 15px; color:#e7edea; background:#262e2b; font-weight:600; }
+button:hover { background:#35423c; } button:disabled { opacity:.45; cursor:default; } button:focus-visible,a:focus-visible,input:focus-visible { outline:2px solid #9ae6bd; outline-offset:3px; }
+.primary { background:#b5efcb; color:#133222; border-color:#b5efcb; } .primary:hover { background:#d4f9e1; } a { color:#a8b9b0; text-decoration:none; }
+header { max-width:1180px; margin:auto; padding:23px 24px 19px; display:flex; gap:14px; align-items:center; } .logo { display:grid; place-items:center; width:36px; height:36px; background:#b5efcb; color:#173c27; border-radius:11px; font-weight:800; font-size:19px; }
+header h1 { font-size:18px; margin:0 0 2px; } .muted { color:#94a29a; } .small { font-size:12px; } header a { margin-left:auto; font-size:12px; }
+main { display:grid; grid-template-columns:minmax(300px, 390px) minmax(360px, 1fr); gap:22px; max-width:1180px; margin:auto; padding:0 24px 28px; align-items:start; }
+.stage { border:1px solid #3c4941; border-radius:20px; overflow:hidden; background:#000; position:relative; aspect-ratio:9/16; box-shadow:0 18px 60px #0004; }
+iframe { border:0; width:100%; height:100%; display:block; } .stage-top { position:absolute; top:17px; left:16px; right:16px; display:flex; gap:7px; pointer-events:none; }
+.pill { display:inline-flex; align-items:center; gap:6px; padding:6px 9px; border-radius:7px; background:#102018bb; backdrop-filter:blur(10px); font-size:11px; font-weight:600; }
+.dot { width:6px; height:6px; border-radius:50%; background:#8b978f; } .dot.on { background:#b5efcb; box-shadow:0 0 9px #9eefbc55; } .ai { margin-left:auto; color:#d6e2da; }
+.under { display:flex; justify-content:space-between; margin-top:11px; font-size:12px; gap:10px; color:#a2afa7; }
+.workspace { display:grid; gap:14px; } .intro { display:flex; justify-content:space-between; gap:12px; align-items:center; padding:4px 0 0; } h2 { margin:0 0 5px; font-size:23px; letter-spacing:-.6px; } .intro p { margin:0; color:#9eaca3; font-size:12px; line-height:1.6; }
+.actions { display:flex; gap:7px; flex-shrink:0; } .actions button { font-size:12px; padding:10px 12px; }
+.health { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; } .health div { padding:11px 12px; border:1px solid #303b34; border-radius:11px; background:#1b221e; } .health span { display:block; color:#8f9f95; font-size:11px; margin-bottom:6px; } .health b { font-size:12px; font-weight:600; } .ok { color:#b5efcb; } .bad { color:#ffbaab; }
+.chat { border:1px solid #303b34; background:#191f1c; border-radius:14px; overflow:hidden; } .chat-head { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:13px 16px; border-bottom:1px solid #303b34; } .chat-head strong { font-size:13px; } .chat-head span { font-size:11px; color:#9eaca3; } .messages { height:230px; overflow:auto; padding:15px 16px 7px; scroll-behavior:smooth; }
+.empty { height:100%; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:9px; text-align:center; color:#899a8e; font-size:12px; line-height:1.6; } .empty b { color:#d4ded7; font-size:14px; }
+.message { margin:0 0 14px; } .meta { display:flex; gap:8px; align-items:center; font-size:11px; margin-bottom:5px; color:#899b8f; } .meta b { color:#bac8bf; font-weight:600; } .meta time { margin-left:auto; font-size:10px; } .bubble { font-size:13px; line-height:1.65; color:#e2e8e4; white-space:pre-wrap; overflow-wrap:anywhere; } .host { border-left:2px solid #91cda6; padding:2px 0 2px 12px; } .host .meta b { color:#b5efcb; } .system .bubble { color:#9daea2; font-size:12px; } .tag { padding:2px 5px; border-radius:4px; font-size:10px; background:#2d3d32; color:#b5efcb; }
+.speaking { padding:10px 16px; background:#24372b; color:#c8efd5; font-size:12px; line-height:1.55; min-height:39px; } .speaking:empty::before { content:"等待主播回复 · 回复将通过真实语音和口型播放"; color:#83998a; }
+form { padding:13px 16px 15px; border-top:1px solid #303b34; } .form-row { display:flex; gap:8px; } input { width:100%; min-width:0; border:1px solid #3b493f; background:#111814; border-radius:9px; padding:11px; color:#f2f5f3; } .nickname { display:flex; align-items:center; gap:8px; margin-bottom:9px; color:#93a499; font-size:11px; } .nickname input { width:130px; padding:5px 8px; font-size:11px; background:transparent; border-color:#303d34; }
+.quick { display:flex; flex-wrap:wrap; gap:7px; margin-top:10px; } .quick button { font-size:11px; font-weight:500; border-radius:6px; padding:6px 9px; background:transparent; }
+.test { padding:13px 15px; border:1px solid #303b34; border-radius:12px; background:#191f1c; } .test-head { display:flex; align-items:center; gap:8px; font-size:12px; margin-bottom:8px; } .test-head span { color:#8fa195; margin-left:auto; font-size:11px; } #testText { font-size:12px; color:#d1ded5; line-height:1.5; overflow-wrap:anywhere; } .steps { display:flex; gap:6px; flex-wrap:wrap; margin-top:9px; } .step { color:#6e8073; font-size:10px; padding:4px 7px; border-radius:5px; background:#252e28; } .step.active { color:#c3f4d4; background:#314f3b; }
+.simulator { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:1px 2px; } .simulator button { font-size:11px; padding:8px 10px; } .simulator p { margin:0; color:#93a499; font-size:11px; line-height:1.6; } #notice { font-size:12px; line-height:1.6; color:#ffbaab; min-height:0; } #notice:empty { display:none; } .footer { font-size:11px; color:#738478; line-height:1.7; }
+@media(min-width:1400px) { main { grid-template-columns:390px minmax(360px,1fr); } }
+@media(max-width:780px) { header { padding:16px; } main { display:flex; flex-direction:column; padding:0 16px 24px; gap:20px; } .visual { width:min(100%,390px); margin:auto; } .workspace { width:100%; } .intro { flex-wrap:wrap; } .messages { height:230px; } }
+@media(prefers-reduced-motion:reduce) { .messages { scroll-behavior:auto; } }
+</style>
+</head>
+<body>
+<header><div class="logo" aria-hidden="true">汐</div><div><h1>数字人直播预览</h1><div class="muted small">H5 · 实时画面与弹幕互动</div></div><a href="/console" target="_blank" rel="noopener">主播控制台 ↗</a></header>
+<main>
+  <section class="visual" aria-label="数字人直播画面">
+    <div class="stage"><iframe id="stage" src="/stage?sub=1" allow="autoplay; fullscreen" title="数字人实时直播舞台"></iframe><div class="stage-top"><span class="pill"><i id="liveDot" class="dot"></i><span id="liveLabel">本机模拟 · 待机</span></span><span class="pill ai">AI 数字人</span></div></div>
+    <div class="under"><span id="hostName">小汐的直播间</span><span id="elapsed">00:00</span></div>
+  </section>
+  <section class="workspace" aria-label="弹幕互动测试">
+    <div class="intro"><div><h2>来，发条弹幕聊聊。</h2><p>用真实的模型、声音和口型，模拟直播间互动。</p></div><div class="actions"><button id="start" class="primary" disabled>开始互动测试</button><button id="stop" disabled>暂停</button></div></div>
+    <div class="health" aria-label="运行状态"><div><span>实时画面</span><b id="videoHealth">连接中…</b></div><div><span>AI 回复</span><b id="llmHealth">检测中…</b></div><div><span>主播声音</span><b id="ttsHealth">检测中…</b></div></div>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <div class="chat">
+      <div class="chat-head"><strong>直播间公屏</strong><span id="queueLabel">本机模拟弹幕</span></div>
+      <div class="messages" id="messages" role="log" aria-label="弹幕和主播回复"><div class="empty"><b>你说的话，她能接住吗？</b><span>点击「开始互动测试」，再发一条弹幕。<br>也可以试试挥手、比心和模拟礼物。</span></div></div>
+      <div class="speaking" id="speaking" aria-live="polite"></div>
+      <form id="chatForm"><label class="nickname">你的昵称 <input id="nickname" aria-label="你的昵称" maxlength="20" value="测试观众" required></label><div class="form-row"><input id="text" aria-label="弹幕内容" placeholder="发条弹幕，看看小汐怎么回答…" maxlength="240" autocomplete="off" required><button class="primary" id="send" type="submit" disabled>发送</button></div><div class="quick"><button type="button" data-text="小汐你好，能看到我发的弹幕吗？">打个招呼</button><button type="button" data-text="请向我挥挥手">挥挥手</button><button type="button" data-text="比个心">比个心</button><button type="button" id="gift">模拟送花</button><button type="button" id="enter">模拟进房</button></div></form>
+    </div>
+    <div class="test"><div class="test-head"><strong>最近一次弹幕测试</strong><span id="testKind">等待发送</span></div><div id="testText">发送后，这里显示服务端的实际处理状态。</div><div class="steps"><span class="step" id="stepReceived">1 已接收</span><span class="step" id="stepExecute">2 正在处理</span><span class="step" id="stepDone">3 已处理</span></div></div>
+    <div class="simulator"><p>想看看多人聊天的感觉？<br>模拟观众每 12 秒发一条，回复仍由 AI 实时生成。</p><button id="simulate" aria-pressed="false" disabled>开启模拟观众</button></div>
+    <div class="footer"><span id="platform">平台弹幕状态检测中…</span> · <span id="counters">已接收 0 条</span><br>这是本机直播预览，不会向直播平台推流。动作使用已有动作片段；换装、换背景取决于已准备的素材。</div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const KIND = { chat:"聊天", action:"动作", gift_thanks:"礼物答谢", outfit:"换装" };
+const EXPR = { neutral:"自然待机", talk:"说话手势", happy:"开心笑", shy:"害羞浅笑", curious:"歪头好奇", wave:"挥手", heart:"比心", wink:"眨眼" };
+let state = null, recent = null, simulation = null, sending = false, syncing = false, syncAgain = false;
+let fetchTimer = null, connected = false, videoReady = false;
+const entries = new Map();
+function notice(message="") { $("notice").textContent = message; }
+async function request(path, body) {
+  const response = await fetch(path, body === undefined ? {cache:"no-store"} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const data = await response.json();
+  if (!response.ok || data.ok === false) throw new Error(data.msg || data.error || `请求失败 (${response.status})`);
+  return data;
+}
+function addEntry(key, entry) { if (!entries.has(key)) { entries.set(key, entry); return true; } return false; }
+function drawMessages() {
+  if (!entries.size) return;
+  const list = $("messages"), stick = list.scrollHeight - list.scrollTop - list.clientHeight < 90;
+  list.replaceChildren();
+  const sorted = [...entries.entries()].sort((a,b) => a[1].t-b[1].t).slice(-80);
+  entries.clear();
+  for (const [key,item] of sorted) {
+    entries.set(key,item);
+    const row=document.createElement("div"); row.className=`message ${item.type || ""}`;
+    const meta=document.createElement("div"); meta.className="meta";
+    const who=document.createElement("b"); who.textContent=item.user; meta.append(who);
+    if(item.tag) { const tag=document.createElement("span"); tag.className="tag"; tag.textContent=item.tag; meta.append(tag); }
+    const time=document.createElement("time"); time.textContent=new Date(item.t*1000).toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}); meta.append(time);
+    const bubble=document.createElement("div"); bubble.className="bubble"; bubble.textContent=item.text;
+    row.append(meta,bubble); list.append(row);
+  }
+  if(stick) list.scrollTop=list.scrollHeight;
+}
+function harvest(s) {
+  let changed=false;
+  for(const f of s.feed || []) changed=addEntry(`dm:${f.t}:${f.user}:${f.text}`,{...f,tag:f.gift>0?"模拟礼物":"弹幕"}) || changed;
+  for(const log of s.logs || []) {
+    const match=/^\[(聊天|公屏聊天|动作|礼物感谢|开场白|暖场|欢迎进房|感谢关注)\] (.+)$/s.exec(log.msg);
+    if(match) changed=addEntry(`reply:${log.t}`,{t:log.t,user:s.settings?.name || "小汐",text:match[2],type:"host",tag:match[1]}) || changed;
+  }
+  if(changed) drawMessages();
+}
+function showRecent() {
+  if(!recent) return;
+  const command = [state?.current,...(state?.queue || []),...(state?.history || [])].find(c=>c && c.id===recent.id);
+  const c=command || recent;
+  $("testText").textContent=`@${c.user}：${c.text || "送出小花花"}${c.note?` · ${c.note}`:""}`;
+  $("testKind").textContent=`#${c.id} · ${KIND[c.kind] || c.kind} · ${{ready:"排队中",executing:"正在处理",done:"已处理",expired:"已过期",failed:"失败"}[c.status] || c.status}`;
+  $("stepReceived").classList.add("active");
+  $("stepExecute").classList.toggle("active",Boolean(c.executed_at));
+  $("stepDone").classList.toggle("active",c.status==="done");
+}
+function render(s) {
+  state=s; connected=true;
+  const local=s.renderer_provider==="livetalking";
+  $("start").disabled=s.live || s.starting || !local || !s.lt_alive || !s.llm?.configured || !s.tts?.loaded || !videoReady;
+  $("start").textContent=s.live?"互动测试中":"开始互动测试";
+  $("stop").disabled=!s.live;
+  $("send").disabled=sending || !s.live;
+  $("simulate").disabled=!s.live;
+  document.querySelectorAll(".quick button").forEach(b=>b.disabled=!s.live || sending);
+  $("liveLabel").textContent=s.live?"LIVE · 本机模拟":"本机模拟 · 待机";
+  $("liveDot").classList.toggle("on",s.live);
+  $("hostName").textContent=`${s.settings?.name || "小汐"}的直播间`;
+  $("llmHealth").textContent=s.llm?.configured?"本地模型已配置":"未配置";
+  $("llmHealth").className=s.llm?.configured?"ok":"bad";
+  $("ttsHealth").textContent=s.tts?.error?"语音异常":(s.tts?.loaded?"OmniVoice 已就绪":"加载中…");
+  $("ttsHealth").className=s.tts?.error?"bad":(s.tts?.loaded?"ok":"");
+  $("queueLabel").textContent=s.current?`正在回复 @${s.current.user}`:((s.queue || []).length?`${s.queue.length} 条排队中`:`${EXPR[s.expression] || "自然待机"} · 等你发言`);
+  $("speaking").textContent=s.subtitle || "";
+  $("elapsed").textContent=`${String(Math.floor((s.elapsed || 0)/60)).padStart(2,"0")}:${String(Math.floor(s.elapsed || 0)%60).padStart(2,"0")}`;
+  $("counters").textContent=`已接收 ${s.stats?.danmaku || 0} 条 · AI 回复 ${s.stats?.replies || 0} 次`;
+  $("platform").textContent=s.bilibili?.connected?"B站弹幕已连接":"B站真实弹幕未连接";
+  if(!local) notice("当前配置为云端渲染，请到主播控制台完成开播设置。");
+  if(!s.live) stopSimulation();
+  harvest(s); showRecent();
+}
+async function sync() {
+  if(syncing) { syncAgain=true; return; }
+  syncing=true;
+  try { render(await request("/api/state")); }
+  catch(e) { connected=false; notice(`导播服务连接失败：${e.message}`); $("send").disabled=$("start").disabled=true; }
+  finally { syncing=false; if(syncAgain) { syncAgain=false; scheduleSync(); } }
+}
+function scheduleSync() { if(!fetchTimer) fetchTimer=setTimeout(()=>{fetchTimer=null;sync();},100); }
+function unlockStage() {
+  try { const doc=$("stage").contentDocument; doc.getElementById("unlockBtn")?.click(); doc.querySelectorAll("audio,video").forEach(media=>media.play().catch(()=>{})); } catch {}
+}
+function checkVideo() {
+  try {
+    const doc=$("stage").contentDocument, v=doc?.querySelector("video"), err=doc?.getElementById("rtcError");
+    videoReady=Boolean(v && v.readyState>=2 && v.videoWidth>0);
+    $("videoHealth").textContent=videoReady?"实时画面已接入":(err?.textContent?"画面重连中…":"连接中…");
+    $("videoHealth").className=videoReady?"ok":"";
+    if(state && connected) $("start").disabled=state.live || state.starting || state.renderer_provider!=="livetalking" || !state.lt_alive || !state.llm?.configured || !state.tts?.loaded || !videoReady;
+  } catch { $("videoHealth").textContent="画面暂不可用"; videoReady=false; }
+}
+async function sendMessage(text, gift=0, user=$("nickname").value.trim() || "测试观众",kind="") {
+  if(!state?.live) { notice("先点击「开始互动测试」，再发送弹幕。"); return false; }
+  if(!text && !gift && !kind) return false;
+  sending=true; $("send").disabled=true; notice();
+  try {
+    const r=await request("/api/danmaku",{user,text,gift,kind,source:"h5-preview",...(gift?{gift_item:"小花花"}:{})});
+    if(!r.accepted) { notice(`弹幕未通过：${r.reason || r.category || "暂未接收"}`); return false; }
+    if(r.command) recent=r.command;
+    if(kind==="enter") { addEntry(`enter:${Date.now()}`,{t:Date.now()/1000,user,text:"进入了直播间",type:"system",tag:"模拟进房"}); drawMessages(); }
+    await sync(); return true;
+  } catch(e) { notice(e.message); return false; }
+  finally { sending=false; $("send").disabled=!state?.live || !connected; }
+}
+$("start").onclick=async()=>{ unlockStage(); $("start").disabled=true; try { await request("/api/live/start",{}); notice(); await sync(); } catch(e){notice(e.message); await sync();} };
+$("stop").onclick=async()=>{ stopSimulation(); try { await request("/api/live/stop",{}); await request("/api/interrupt",{}); await sync(); } catch(e){notice(e.message);} };
+$("chatForm").onsubmit=async event=>{ event.preventDefault(); const text=$("text").value.trim(); if(await sendMessage(text)) { $("text").value=""; $("text").focus(); } };
+document.querySelectorAll("[data-text]").forEach(button=>button.onclick=()=>sendMessage(button.dataset.text));
+$("gift").onclick=()=>sendMessage("",10);
+$("enter").onclick=()=>sendMessage("",0,$("nickname").value.trim() || "测试观众","enter");
+const audience=[["小橘","小汐你好，今天有什么开心的事？"],["晚风","给大家挥挥手吧"],["阿远","下班了好累，聊两句吧"],["小满","比个心"],["小橘","你平时喜欢什么音乐？"]];
+function stopSimulation(){ clearInterval(simulation); simulation=null; $("simulate").textContent="开启模拟观众"; $("simulate").setAttribute("aria-pressed","false"); }
+$("simulate").onclick=()=>{
+  if(simulation) return stopSimulation();
+  let n=0;
+  const tick=()=>{ if(!state?.live) return stopSimulation(); if(sending || (state.queue || []).length>=3) return; const [user,text]=audience[n++%audience.length]; sendMessage(text,0,user); };
+  $("simulate").textContent="停止模拟观众"; $("simulate").setAttribute("aria-pressed","true"); simulation=setInterval(tick,12000); tick();
+};
+const events=new EventSource("/api/events");
+events.onmessage=event=>{ try { const msg=JSON.parse(event.data); if(msg.event==="subtitle") { $("speaking").textContent=msg.data?.text || ""; if(state) state.subtitle=msg.data?.text || ""; } else scheduleSync(); } catch {} };
+events.onerror=()=>{ notice("实时事件连接暂时断开，正在重连…"); };
+events.onopen=()=>{ notice(); scheduleSync(); };
+addEventListener("pagehide",()=>{stopSimulation();events.close();});
+setInterval(sync,3000); setInterval(checkVideo,1000); sync();
+</script>
+</body>
+</html>
