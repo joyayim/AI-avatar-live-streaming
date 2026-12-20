@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="135" height="24" viewBox="0 0 135 24" role="img" aria-labelledby="title">
+  <title id="title">macOS: Apple Silicon</title>
+  <defs><clipPath id="edges"><rect width="135" height="24" rx="5"/></clipPath></defs>
+  <g clip-path="url(#edges)">
+    <path fill="#303742" d="M0 0h52v24H0z"/>
+    <path fill="#245BC1" d="M52 0h83v24h-83z"/>
+  </g>
+  <g fill="#FFF" text-anchor="middle" font-family="Verdana, Geneva, sans-serif" font-size="11">
+    <text x="26" y="16">macOS</text>
+    <text x="93.5" y="16">Apple Silicon</text>
+  </g>
+</svg>
