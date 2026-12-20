@@ -682,7 +682,7 @@ class LiveRoom:
         self.history.appendleft(cmd)
         for ex in batch_extra:
             if ex.status == "executing":
-                ex.status = "done"
+                ex.status, ex.note = cmd.status, cmd.note
             self.history.appendleft(ex)
         self.current = None
         self.broadcast("state")
@@ -716,6 +716,11 @@ class LiveRoom:
         if self._speak_task and not self._speak_task.done():
             self._speak_task.cancel()
         self._speak_task = asyncio.create_task(coro)
+        # Greetings and social replies can run without an awaiting command.
+        # Their failures are logged below; retrieve the exception in that case.
+        self._speak_task.add_done_callback(
+            lambda task: task.exception() if not task.cancelled() else None
+        )
         return self._speak_task
 
     async def _speak_and_wait(self, coro) -> None:
@@ -819,12 +824,16 @@ class LiveRoom:
                     hold = max(3.5, (self.speaking_until - time.time()) + 1.0)
                     await self.trigger_expression(cur_expr, duration=hold, reason="speech_hold")
                 self._schedule_subtitle(s, start, gen)
+            # The sentinel also arrives when text generation fails. Await the
+            # producer so a missing reply cannot be reported as completed.
+            await prod
             if spoken:
                 self.log("info", f"[{label}] {''.join(spoken)}")
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
             self.log("error", f"[{label}] 说话失败：{e}")
+            raise
         finally:
             prod.cancel()
             self._wake.set()

@@ -386,6 +386,14 @@ class BaseAvatar:
             except queue.Empty:
                 continue
 
+            if (not self._expr_pending and self.current_expression == last_expr
+                    and self.motion_settings.get(last_expr, {}).get("playback") == "once"
+                    and index >= self.get_avatar_length(last_expr)):
+                # A reply can outlast its gesture. Resume breathing/talking
+                # motion after the hand returns, rather than hold a still frame.
+                self.current_expression = "neutral"
+                self.expr_expire_at = 0.0
+
             if not self._expr_pending and self.expr_expire_at > 0 and time.time() >= self.expr_expire_at:
                 self.current_expression = "neutral"
                 self.expr_expire_at = 0.0

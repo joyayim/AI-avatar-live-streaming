@@ -29,6 +29,47 @@ class MotionPlaybackTests(unittest.TestCase):
         self.assertTrue(can_switch_motion(126, 128, 4, settings))
         self.assertTrue(can_switch_motion(126, 140, 4, settings))
 
+    def test_finished_gesture_resumes_movement_during_a_long_reply(self):
+        from queue import Queue
+        from threading import Event
+        from types import SimpleNamespace
+        from avatars.base_avatar import BaseAvatar
+
+        for speaking in (False, True):
+            with self.subTest(speaking=speaking):
+                avatar = BaseAvatar.__new__(BaseAvatar)
+                avatar.batch_size = 4
+                avatar.expression_banks = {
+                    name: ([None] * 6, [], []) for name in ("neutral", "wave", "talk")
+                }
+                avatar.motion_settings = {
+                    "wave": {"playback": "once", "complete_before_switch": True}
+                }
+                avatar.current_expression = "wave"
+                avatar.expr_expire_at = 0
+                avatar._expr_pending = True
+                avatar._expr_duration = 60
+                avatar.custom_index = {}
+                avatar.asr = SimpleNamespace(feat_queue=Queue(), output_queue=Queue())
+                avatar.inference_batch = lambda *args, **kwargs: [None] * 4
+                for _ in range(4):
+                    avatar.asr.feat_queue.put([])
+                    for _ in range(8):
+                        avatar.asr.output_queue.put(SimpleNamespace(type=0 if speaking else 1))
+                quit_event = Event()
+                rendered = []
+
+                class Output:
+                    def put(self, frame):
+                        rendered.append(frame[2][0])
+                        if len(rendered) == 16:
+                            quit_event.set()
+
+                avatar.res_frame_queue = Output()
+                avatar.inference(quit_event)
+                self.assertEqual(rendered[:8], ["wave"] * 8)
+                self.assertEqual(rendered[8:], ["talk" if speaking else "neutral"] * 8)
+
 
 if __name__ == "__main__":
     unittest.main()

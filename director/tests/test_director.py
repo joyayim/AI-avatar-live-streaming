@@ -230,6 +230,43 @@ class TestLogic(unittest.TestCase):
         room.lt.sessions = sessions
         self.assertEqual(asyncio.run(room.active_live_talking_sessions()), ["live-session"])
 
+    def test_generation_failure_is_reported_for_every_batched_danmaku(self):
+        import asyncio
+
+        class FailingLLM:
+            def __init__(self, partial):
+                self.partial = partial
+
+            def configured(self):
+                return True
+
+            async def stream(self, *args, **kwargs):
+                if self.partial:
+                    yield "看到你们的弹幕啦。"
+                raise ConnectionError("本地回复模型断开")
+
+        async def exercise(partial):
+            room = LiveRoom(ROOT, copy.deepcopy(srv.DEFAULTS), DummyHttp(), lambda: None)
+            room.llm = FailingLLM(partial)
+
+            async def no_sessions():
+                return []
+
+            room.active_live_talking_sessions = no_sessions
+            first = classify("观众甲", "今天怎么样", 0)
+            second = classify("观众乙", "今天忙吗", 0)
+            await room._execute(first, batch_extra=[second])
+            return first, second, room
+
+        for partial in (False, True):
+            with self.subTest(partial=partial):
+                first, second, room = asyncio.run(exercise(partial))
+                for command in (first, second):
+                    self.assertEqual(command.status, "failed")
+                    self.assertIn("本地回复模型断开", command.note)
+                self.assertIsNone(room.current)
+                self.assertTrue(any("说话失败" in entry["msg"] for entry in room.logs))
+
     def test_emotion_tag_extraction_and_danmaku_expressions(self):
         emotions = []
         ss = SentenceStream(soft_min=6, hard_max=30, on_emotion=emotions.append)
